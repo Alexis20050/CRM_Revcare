@@ -174,8 +174,7 @@ public static class WorkshopIntegrityTests
             c.Payments.Add(new Payment { JobOrderId = completedJobId, AmountPaid = 1000m, PaymentMethod = "Cash" });
             c.SaveChanges();
 
-            // Complete with inspection
-            c.FinalInspectionConfirmed = true;
+            // Complete directly after all tasks Done
             job.Status = "Completed";
             c.SaveChanges();
         }
@@ -226,84 +225,5 @@ public static class WorkshopIntegrityTests
             t.Remarks = "Tampering with archived job task";
             c.SaveChanges();
         }, "Integrity: Editing remarks on Archived job rejected");
-
-        // 4. Appointment Check-In Race Condition Protection
-        int apptId;
-        using (var c = createFactory())
-        {
-            var appt = new Appointment
-            {
-                CustomerId = customerId,
-                ScheduledStart = DateTime.Today.AddDays(2).AddHours(9),
-                ScheduledEnd = DateTime.Today.AddDays(2).AddHours(10),
-                RequestedServices = "Wheel alignment",
-                Status = "Scheduled"
-            };
-            c.Appointments.Add(appt);
-            c.SaveChanges();
-            apptId = appt.AppointmentId;
-        }
-
-        // First check-in succeeds
-        int createdJobId = 0;
-        using (var c = createFactory())
-        {
-            var strategy = c.Database.CreateExecutionStrategy();
-            strategy.Execute(() =>
-            {
-                using var tx = c.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
-                var target = c.Appointments
-                    .FromSqlInterpolated($"SELECT * FROM Appointments WITH (UPDLOCK, HOLDLOCK) WHERE AppointmentId = {apptId}")
-                    .FirstOrDefault();
-
-                if (target == null || target.Status != "Scheduled" || target.LinkedJobOrderId.HasValue)
-                    throw new InvalidOperationException("Appointment not eligible for check-in.");
-
-                var job = new JobOrder
-                {
-                    CustomerId = target.CustomerId,
-                    Status = "In Queue",
-                    StartedAt = DateTime.Now
-                };
-                c.JobOrders.Add(job);
-                target.Status = "Checked In";
-                target.LinkedJobOrder = job;
-                c.SaveChanges();
-                tx.Commit();
-                createdJobId = job.JobOrderId;
-            });
-        }
-        check(createdJobId > 0, "Integrity: First check-in creates Job Order");
-
-        // Second concurrent check-in attempt is rejected
-        reject(() =>
-        {
-            using var c = createFactory();
-            var strategy = c.Database.CreateExecutionStrategy();
-            strategy.Execute(() =>
-            {
-                using var tx = c.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
-                var target = c.Appointments
-                    .FromSqlInterpolated($"SELECT * FROM Appointments WITH (UPDLOCK, HOLDLOCK) WHERE AppointmentId = {apptId}")
-                    .FirstOrDefault();
-
-                if (target == null || target.Status != "Scheduled" || target.LinkedJobOrderId.HasValue)
-                    throw new InvalidOperationException("Appointment is no longer in Scheduled status.");
-
-                var job = new JobOrder { CustomerId = target.CustomerId, Status = "In Queue" };
-                c.JobOrders.Add(job);
-                target.Status = "Checked In";
-                target.LinkedJobOrder = job;
-                c.SaveChanges();
-                tx.Commit();
-            });
-        }, "Integrity: Concurrent second check-in attempt safely rejected");
-
-        // Verify exactly one Job Order was created
-        using (var c = createFactory())
-        {
-            int totalLinkedJobs = c.Appointments.Where(a => a.AppointmentId == apptId && a.LinkedJobOrderId != null).Count();
-            check(totalLinkedJobs == 1, "Integrity: Exactly one Job Order exists for checked-in appointment");
-        }
     }
 }

@@ -65,27 +65,6 @@ public partial class TenantCrmDbContext
                     }
                 }
             }
-
-            foreach (var entry in ChangeTracker.Entries<Appointment>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToList())
-            {
-                var appt = entry.Entity;
-                if (appt.LinkedJobOrderId.HasValue && appt.LinkedJobOrderId.Value > 0)
-                {
-                    var linkedJob = JobOrders.Local.FirstOrDefault(j => j.JobOrderId == appt.LinkedJobOrderId.Value)
-                        ?? JobOrders.AsNoTracking().FirstOrDefault(j => j.JobOrderId == appt.LinkedJobOrderId.Value);
-                    if (linkedJob != null)
-                    {
-                        if (appt.BranchId.HasValue && linkedJob.BranchId.HasValue && appt.BranchId != linkedJob.BranchId)
-                        {
-                            throw new InvalidOperationException($"Appointment branch (#{appt.BranchId}) must match linked Job Order branch (#{linkedJob.BranchId}).");
-                        }
-                        if (!appt.BranchId.HasValue && linkedJob.BranchId.HasValue)
-                        {
-                            appt.BranchId = linkedJob.BranchId;
-                        }
-                    }
-                }
-            }
         }
         foreach (var entry in ChangeTracker.Entries<JobTask>().Where(e => e.State == EntityState.Modified).ToList())
         {
@@ -93,23 +72,25 @@ public partial class TenantCrmDbContext
             var old = JobTasks.AsNoTracking().Single(t => t.JobTaskId == task.JobTaskId);
             if (old.Status == task.Status && old.Remarks == task.Remarks) continue;
             var work = TaskWork.Find(task.JobTaskId);
-            if (work == null)
+            if (work == null && (task.Status == "Ongoing" || task.Status == "Done" || task.Status == "Completed"))
             {
                 work = new TaskWork { JobTaskId = task.JobTaskId, ServiceNameAtApproval = task.ServiceId };
-                TaskWork.Add(work); // Historical prices are unknown; never invent them.
+                TaskWork.Add(work); // Track execution timestamps without requiring separate QA approval.
             }
-            if (!IsReviewOperation)
+
+            bool parentJobCancelled = JobOrders.Local.Any(j => j.JobOrderId == task.JobOrderId && j.Status == "Cancelled")
+                || JobOrders.AsNoTracking().Any(j => j.JobOrderId == task.JobOrderId && j.Status == "Cancelled");
+            if (task.Status == "Cancelled" && parentJobCancelled)
+                continue;
+
+            if (task.Status != old.Status && !((old.Status == "Pending" && task.Status == "Ongoing") || (old.Status == "Ongoing" && task.Status == "Done")))
+                throw new InvalidOperationException("Start the task before marking it done. Arbitrary backward status transitions are not permitted.");
+
+            if (work != null)
             {
-                if (work.ReviewStatus is "Submitted" or "Approved")
-                    throw new InvalidOperationException("This task is awaiting review or already approved. Ask the Lead Mechanic to return it for rework.");
-                if (task.Status != old.Status && !((old.Status == "Pending" && task.Status == "Ongoing") || (old.Status == "Ongoing" && task.Status == "Done")))
-                    throw new InvalidOperationException("Start the task before marking it done. Only QA can return finished work for rework.");
-                work.SubmittedAtUtc = null;
-                work.SubmittedBy = null;
-                work.ReviewStatus = "Not Submitted";
+                if (task.Status == "Ongoing") { work.StartedAtUtc ??= DateTime.UtcNow; work.FinishedAtUtc = null; }
+                if (task.Status == "Done" && old.Status != "Done") work.FinishedAtUtc = DateTime.UtcNow;
             }
-            if (task.Status == "Ongoing") { work.StartedAtUtc ??= DateTime.UtcNow; work.FinishedAtUtc = null; }
-            if (task.Status == "Done" && old.Status != "Done") work.FinishedAtUtc = DateTime.UtcNow;
         }
         foreach (var entry in ChangeTracker.Entries<JobOrder>().Where(e => e.State == EntityState.Modified).ToList())
         {
@@ -119,9 +100,9 @@ public partial class TenantCrmDbContext
             var tasks = JobTasks.AsNoTracking().Where(t => t.JobOrderId == job.JobOrderId).ToList();
             if (job.Status == "Completed")
             {
-                var reviews = TaskWork.AsNoTracking().Where(w => w.Task.JobOrderId == job.JobOrderId).ToList();
-                bool valid = tasks.Count > 0 && tasks.All(t => t.Status == "Done" && reviews.Any(w => w.JobTaskId == t.JobTaskId && w.ReviewStatus == "Approved"));
-                if (!valid) throw new InvalidOperationException("Approve the final inspection of every task before completing the job.");
+                var activeTasks = tasks.Where(t => t.Status != "Cancelled" && t.Status != "Withdrawn").ToList();
+                bool valid = activeTasks.Count > 0 && activeTasks.All(t => t.Status is "Done" or "Completed");
+                if (!valid) throw new InvalidOperationException("Complete every active service task before marking the job completed.");
             }
         }
     }

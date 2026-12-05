@@ -26,14 +26,12 @@ namespace CRM.infrastructure.data
         // --- 3NF NORMALIZED RELATIONAL ENTITIES ---
         public DbSet<Vehicle> Vehicles => Set<Vehicle>();
         public DbSet<WorkshopService> Services => Set<WorkshopService>();
-        public DbSet<Appointment> Appointments => Set<Appointment>();
         public DbSet<Estimate> Estimates => Set<Estimate>();
         public DbSet<EstimateLine> EstimateLines => Set<EstimateLine>();
 
-        // --- CANCELLATION, REFUND & APPOINTMENT LIFECYCLE ENTITIES ---
+        // --- CANCELLATION & REFUND ENTITIES ---
         public DbSet<JobCancellationRequest> JobCancellationRequests => Set<JobCancellationRequest>();
         public DbSet<Refund> Refunds => Set<Refund>();
-        public DbSet<AppointmentHistory> AppointmentHistories => Set<AppointmentHistory>();
 
         // --- MULTI-COMPANY TENANT IDENTITY & BRANCHES ---
         public DbSet<TenantDatabaseIdentity> DatabaseIdentity => Set<TenantDatabaseIdentity>();
@@ -136,23 +134,6 @@ namespace CRM.infrastructure.data
                 entity.HasIndex(x => x.Name).IsUnique();
             });
 
-            builder.Entity<Appointment>(entity =>
-            {
-                entity.HasKey(x => x.AppointmentId);
-                entity.Property(x => x.AppointmentId).ValueGeneratedOnAdd().UseIdentityColumn();
-                entity.Property(x => x.Status).HasMaxLength(30).IsRequired().HasDefaultValue("Scheduled");
-                entity.Property(x => x.RequestedServices).HasMaxLength(1000);
-                entity.Property(x => x.ServiceAdvisorUserId).HasMaxLength(450);
-                entity.Property(x => x.CancellationReason).HasMaxLength(500);
-                entity.Property(x => x.CancelledBy).HasMaxLength(100);
-                entity.Property(x => x.Notes).HasMaxLength(2000);
-                entity.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
-                entity.HasOne(x => x.Vehicle).WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
-                entity.HasOne(x => x.Inquiry).WithMany().HasForeignKey(x => x.InquiryId).OnDelete(DeleteBehavior.Restrict);
-                entity.HasOne(x => x.LinkedJobOrder).WithMany().HasForeignKey(x => x.LinkedJobOrderId).OnDelete(DeleteBehavior.Restrict);
-                entity.HasIndex(x => x.LinkedJobOrderId).IsUnique().HasFilter("[LinkedJobOrderId] IS NOT NULL");
-            });
-
             builder.Entity<Estimate>(entity =>
             {
                 entity.HasKey(x => x.EstimateId);
@@ -161,6 +142,7 @@ namespace CRM.infrastructure.data
                 entity.Property(x => x.Status).HasMaxLength(30).IsRequired().HasDefaultValue("Draft");
                 entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
                 entity.Property(x => x.Notes).HasMaxLength(1000);
+                entity.Ignore(x => x.InquiryId);
                 entity.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(x => x.Vehicle).WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasIndex(x => x.EstimateNumber).IsUnique();
@@ -191,6 +173,14 @@ namespace CRM.infrastructure.data
                 entity.HasOne(x => x.ServiceCatalog).WithMany().HasForeignKey(x => x.ServiceCatalogId).OnDelete(DeleteBehavior.Restrict);
                 entity.Property(x => x.AgreedPrice).HasPrecision(18, 2);
                 entity.Property(x => x.ServiceNameSnapshot).HasMaxLength(200);
+                entity.Ignore(x => x.CategorySnapshot);
+                entity.Ignore(x => x.StageOrder);
+            });
+
+            builder.Entity<WorkshopService>(entity =>
+            {
+                entity.Ignore(x => x.Category);
+                entity.Ignore(x => x.StandardHours);
             });
 
             builder.Entity<Inquiry>(entity =>
@@ -217,14 +207,12 @@ namespace CRM.infrastructure.data
                 builder.Entity<JobTask>().Ignore(x => x.ArchivedBy);
                 builder.Entity<JobTask>().Ignore(x => x.ArchiveReason);
 
-                builder.Entity<Appointment>().Ignore(x => x.BranchId);
                 builder.Entity<Payment>().Ignore(x => x.BranchId);
 
                 builder.Ignore<TenantBranch>();
                 builder.Ignore<TenantDatabaseIdentity>();
                 builder.Ignore<JobCancellationRequest>();
                 builder.Ignore<Refund>();
-                builder.Ignore<AppointmentHistory>();
                 builder.Ignore<TaskWork>();
                 builder.Ignore<TaskReview>();
                 builder.Ignore<TenantStaff>();
@@ -235,7 +223,6 @@ namespace CRM.infrastructure.data
             else if (IsLegacyDbMasterCrm)
             {
                 builder.Entity<JobOrder>().Ignore(x => x.BranchId);
-                builder.Entity<Appointment>().Ignore(x => x.BranchId);
                 builder.Entity<Payment>().Ignore(x => x.BranchId);
                 builder.Ignore<TenantBranch>();
                 builder.Ignore<TenantDatabaseIdentity>();
@@ -248,7 +235,6 @@ namespace CRM.infrastructure.data
             }
             else
             {
-                builder.Entity<Appointment>().HasOne<TenantBranch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
                 builder.Entity<JobOrder>().HasOne<TenantBranch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
                 builder.Entity<Payment>().HasOne<TenantBranch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
 
@@ -284,6 +270,10 @@ namespace CRM.infrastructure.data
                 {
                     entity.ToTable("TenantStaff");
                     entity.HasKey(x => x.UserId);
+                    entity.Ignore(x => x.Role);
+                    entity.Ignore(x => x.IsActive);
+                    entity.Ignore(x => x.HasLoginAccount);
+                    entity.Ignore(x => x.PinHash);
                 });
                 builder.Entity<TaskAssignment>(entity =>
                 {
@@ -296,6 +286,8 @@ namespace CRM.infrastructure.data
                 {
                     entity.ToTable("TenantServices");
                     entity.Property(x => x.Price).HasPrecision(18, 2);
+                    entity.Ignore(x => x.Category);
+                    entity.Ignore(x => x.StandardHours);
                     entity.HasIndex(x => x.Name).IsUnique();
                 });
             }
@@ -335,17 +327,6 @@ namespace CRM.infrastructure.data
                     entity.HasOne(x => x.Payment).WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
                     entity.HasOne(x => x.CancellationRequest).WithMany(x => x.Refunds).HasForeignKey(x => x.CancellationRequestId).OnDelete(DeleteBehavior.Restrict);
                     entity.HasIndex(x => x.JobOrderId);
-                });
-
-                builder.Entity<AppointmentHistory>(entity =>
-                {
-                    entity.HasKey(x => x.Id);
-                    entity.Property(x => x.Id).ValueGeneratedOnAdd().UseIdentityColumn();
-                    entity.Property(x => x.Action).HasMaxLength(50).IsRequired();
-                    entity.Property(x => x.Reason).HasMaxLength(1000).IsRequired();
-                    entity.Property(x => x.Actor).HasMaxLength(150).IsRequired();
-                    entity.HasOne(x => x.Appointment).WithMany().HasForeignKey(x => x.AppointmentId).OnDelete(DeleteBehavior.Cascade);
-                    entity.HasIndex(x => x.AppointmentId);
                 });
             }
         }

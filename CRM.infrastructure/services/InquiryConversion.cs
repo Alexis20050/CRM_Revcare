@@ -29,8 +29,8 @@ public static class InquiryConversion
             }
             if (string.IsNullOrWhiteSpace(vehicle)) vehicle = inquiry.VehicleDetails;
             if (string.IsNullOrWhiteSpace(vehicle)) throw new InvalidOperationException("Enter vehicle details before converting.");
-            var job = new JobOrder { CustomerId = customerId, EstimateId = "Inquiry #" + inquiryId,
-                VehicleDetails = vehicle.Trim(), InquiryNotes = inquiry.MessageDetails, StartedAt = DateTime.Now };
+            var job = new JobOrder { CustomerId = customerId, VehicleId = inquiry.VehicleId, EstimateId = "Inquiry #" + inquiryId,
+                VehicleDetails = vehicle.Trim(), InquiryNotes = inquiry.MessageDetails, StartedAt = default, CreatedAt = DateTime.UtcNow };
             db.Set<JobOrder>().Add(job); db.SaveChanges();
             inquiry.CustomerId = customerId;
             inquiry.ConvertedJobOrderId = job.JobOrderId;

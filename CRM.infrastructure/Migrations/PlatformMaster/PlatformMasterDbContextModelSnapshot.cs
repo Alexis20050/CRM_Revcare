@@ -22,6 +22,36 @@ namespace CRM.infrastructure.Migrations.PlatformMaster
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("CRM.infrastructure.data.FeatureDefinition", b =>
+                {
+                    b.Property<string>("FeatureKey")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("ModuleId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("FeatureKey");
+
+                    b.HasIndex("ModuleId");
+
+                    b.ToTable("Features");
+                });
+
             modelBuilder.Entity("CRM.infrastructure.data.ModuleAuditEntry", b =>
                 {
                     b.Property<long>("Id")
@@ -96,6 +126,41 @@ namespace CRM.infrastructure.Migrations.PlatformMaster
                     b.HasKey("ModuleId");
 
                     b.ToTable("Modules");
+                });
+
+            modelBuilder.Entity("CRM.infrastructure.data.PlatformSystemSetting", b =>
+                {
+                    b.Property<string>("SettingKey")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("SettingValue")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasDefaultValue("");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasDefaultValue("");
+
+                    b.HasKey("SettingKey");
+
+                    b.ToTable("SystemSettings");
                 });
 
             modelBuilder.Entity("CRM.infrastructure.data.StaffAccessAudit", b =>
@@ -224,6 +289,60 @@ namespace CRM.infrastructure.Migrations.PlatformMaster
                     b.HasKey("PlanId");
 
                     b.ToTable("SubscriptionPlans");
+                });
+
+            modelBuilder.Entity("CRM.infrastructure.data.TenantFeatureEntitlement", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("FeatureKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasDefaultValue("");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasDefaultValue("");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FeatureKey");
+
+                    b.HasIndex("TenantId", "FeatureKey")
+                        .IsUnique();
+
+                    b.ToTable("FeatureEntitlements");
                 });
 
             modelBuilder.Entity("CRM.infrastructure.data.TenantMembership", b =>
@@ -664,6 +783,30 @@ namespace CRM.infrastructure.Migrations.PlatformMaster
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("CRM.infrastructure.data.FeatureDefinition", b =>
+                {
+                    b.HasOne("CRM.infrastructure.data.ModuleDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("ModuleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CRM.infrastructure.data.TenantFeatureEntitlement", b =>
+                {
+                    b.HasOne("CRM.infrastructure.data.FeatureDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("FeatureKey")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("CRM.infrastructure.data.TenantRegistration", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("CRM.infrastructure.data.TenantMembership", b =>

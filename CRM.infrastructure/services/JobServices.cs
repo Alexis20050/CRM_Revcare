@@ -4,28 +4,60 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CRM.infrastructure.services;
 
+public sealed record ServiceCatalogDefinition(string Name, decimal Price, string Category, decimal StandardHours);
+public sealed record ServicePlanDefinition(string PlanCode, string Name, string DepartmentScope, decimal PackagePrice, string[] Services);
+
 public static class JobServices
 {
-    public static readonly string[] Offered =
+    public static readonly ServiceCatalogDefinition[] DetailedCatalog =
     [
-        "Oil and filter change", "Brake inspection", "Wheel alignment", "Exterior detailing",
-        "Air-conditioning diagnosis", "Battery replacement & check", "Engine tune-up & spark plugs",
-        "Suspension & shock absorbers", "Transmission fluid service", "Tire replacement & balancing"
+        // Mechanical Department
+        new("Oil and filter change", 1500.00m, "Mechanical", 1.0m),
+        new("Brake inspection", 800.00m, "Mechanical", 0.75m),
+        new("Wheel alignment", 1200.00m, "Mechanical", 1.0m),
+        new("Air-conditioning diagnosis", 1000.00m, "Mechanical", 1.0m),
+        new("Battery replacement & check", 3500.00m, "Mechanical", 0.5m),
+        new("Engine tune-up & spark plugs", 2800.00m, "Mechanical", 2.0m),
+        new("Suspension & shock absorbers", 3200.00m, "Mechanical", 2.5m),
+        new("Transmission fluid service", 2200.00m, "Mechanical", 1.5m),
+        new("Tire replacement & balancing", 1600.00m, "Mechanical", 1.0m),
+        new("Preventive Multi-Point Safety Inspection", 900.00m, "Mechanical", 1.0m),
+        new("Coolant Flush & Radiator Service", 1800.00m, "Mechanical", 1.5m),
+        new("Brake Pad & Rotor Service", 2400.00m, "Mechanical", 2.0m),
+
+        // Detailing Department
+        new("Express Wash & Carnauba Wax", 650.00m, "Detailing", 1.0m),
+        new("Engine Bay Degreasing & Dressing", 950.00m, "Detailing", 1.0m),
+        new("Headlight Restoration & Acid Rain Removal", 1400.00m, "Detailing", 1.5m),
+        new("Interior Deep Clean & Leather Care", 2200.00m, "Detailing", 2.5m),
+        new("Exterior detailing", 2500.00m, "Detailing", 2.5m),
+        new("Nano-Ceramic Window Tint", 4800.00m, "Detailing", 3.0m),
+        new("Multi-Stage Paint Correction & Buffing", 5500.00m, "Detailing", 4.5m),
+        new("Ceramic Coating Protection (1-Year)", 8500.00m, "Detailing", 5.0m)
     ];
 
-    public static readonly (string Name, decimal Price)[] Catalog =
+    public static readonly ServicePlanDefinition[] ServicePlans =
     [
-        ("Oil and filter change", 1500.00m),
-        ("Brake inspection", 800.00m),
-        ("Wheel alignment", 1200.00m),
-        ("Exterior detailing", 2500.00m),
-        ("Air-conditioning diagnosis", 1000.00m),
-        ("Battery replacement & check", 3500.00m),
-        ("Engine tune-up & spark plugs", 2800.00m),
-        ("Suspension & shock absorbers", 3200.00m),
-        ("Transmission fluid service", 2200.00m),
-        ("Tire replacement & balancing", 1600.00m)
+        new("PMS-BASIC", "Basic PMS Plan", "Mechanical", 2600.00m,
+            ["Oil and filter change", "Brake inspection", "Preventive Multi-Point Safety Inspection"]),
+        new("PMS-MAJOR", "Major 40k/60k PMS Plan", "Mechanical", 6800.00m,
+            ["Oil and filter change", "Engine tune-up & spark plugs", "Transmission fluid service", "Wheel alignment", "Brake inspection"]),
+        new("DET-REFRESH", "Quick Gloss & Engine Refresh Plan", "Detailing", 3100.00m,
+            ["Exterior detailing", "Engine Bay Degreasing & Dressing"]),
+        new("DET-SHOWROOM", "Showroom Full Detailing Plan", "Detailing", 6400.00m,
+            ["Interior Deep Clean & Leather Care", "Multi-Stage Paint Correction & Buffing", "Engine Bay Degreasing & Dressing"]),
+        new("DET-CERAMIC", "Ceramic Armor Package", "Detailing", 12500.00m,
+            ["Multi-Stage Paint Correction & Buffing", "Ceramic Coating Protection (1-Year)", "Headlight Restoration & Acid Rain Removal"]),
+        new("COMBO-EXEC", "Executive PMS + Detailing Combo", "Mixed", 7200.00m,
+            ["Oil and filter change", "Brake inspection", "Air-conditioning diagnosis", "Interior Deep Clean & Leather Care", "Exterior detailing"]),
+        new("COMBO-PRETRIP", "Pre-Trip Safety & Shine Plan", "Mixed", 4900.00m,
+            ["Brake inspection", "Tire replacement & balancing", "Battery replacement & check", "Headlight Restoration & Acid Rain Removal", "Express Wash & Carnauba Wax"])
     ];
+
+    public static readonly string[] Offered = DetailedCatalog.Select(c => c.Name).ToArray();
+
+    public static readonly (string Name, decimal Price)[] Catalog =
+        DetailedCatalog.Select(c => (c.Name, c.Price)).ToArray();
 
     public static readonly string[] OfferedWithPrices = Catalog
         .Select(c => $"{c.Name} — ₱{c.Price:N2}")
@@ -85,14 +117,34 @@ public static class JobServices
                 throw new InvalidOperationException("New services can only be added while the job is In Queue or In Progress.");
             if (!job.Tasks.Any(t => t.ServiceId.Equals(service, StringComparison.OrdinalIgnoreCase)))
             {
-                var task = new JobTask { ServiceId = service, Status = "Pending" };
+                var def = DetailedCatalog.FirstOrDefault(c => c.Name.Equals(service, StringComparison.OrdinalIgnoreCase));
+                string? resolvedCategory = def?.Category;
+                if (db is TenantCrmDbContext tDb)
+                {
+                    var offering = tDb.Services.FirstOrDefault(s => s.Name == service && s.IsActive);
+                    if (!tDb.IsLegacyPrototypeTenantA && offering != null && !string.IsNullOrWhiteSpace(offering.Category))
+                        resolvedCategory = offering.Category;
+                }
+                resolvedCategory ??= MechanicEligibilityService.ClassifyServiceName(service) == WorkshopJobCategory.Detailing
+                    ? "Detailing"
+                    : "Mechanical";
+
+                var task = new JobTask
+                {
+                    ServiceId = service,
+                    ServiceNameSnapshot = service,
+                    CategorySnapshot = resolvedCategory,
+                    StageOrder = string.Equals(resolvedCategory, "Detailing", StringComparison.OrdinalIgnoreCase) ? 2 : 1,
+                    Status = "Pending"
+                };
                 job.Tasks.Add(task);
                 if (db is TenantCrmDbContext tenantDb)
                 {
                     var offering = tenantDb.Services.FirstOrDefault(s => s.Name == service && s.IsActive);
                     decimal refPrice = offering?.Price ?? GetServicePrice(service);
                     tenantDb.TaskWork.Add(new TaskWork { Task = task, ServiceNameAtApproval = service, ReferencePriceAtApproval = refPrice });
-                    if (!string.IsNullOrWhiteSpace(job.AssignedMechanicUserId))
+                    if (!string.IsNullOrWhiteSpace(job.AssignedMechanicUserId)
+                        && MechanicEligibilityService.ValidateTaskAssignment(tenantDb, job, task, job.AssignedMechanicUserId).IsValid)
                     {
                         tenantDb.TaskAssignments.Add(new TaskAssignment { Task = task, UserId = job.AssignedMechanicUserId });
                     }

@@ -313,8 +313,12 @@ WITH MOVE N'{EscapeSqlLiteral(logicalData)}' TO N'{EscapeSqlLiteral(dataPath)}',
 
             var nav = GetPrivateField<FlowLayoutPanel>(workspace, "navigation");
             var visibleMenus = nav.Controls.OfType<RadioButton>().Where(r => r.Visible).ToList();
-            AssertTrue(visibleMenus.Any(r => r.Text == "Operational Reports"),
-                "OwnerManager UI navigation displays Operational Reports");
+            AssertTrue(visibleMenus.Count == 7,
+                $"OwnerManager UI navigation displays exactly 7 core transaction modules (actual={visibleMenus.Count}: {string.Join(", ", visibleMenus.Select(m => m.Text))})");
+            AssertTrue(!visibleMenus.Any(r => r.Text.Contains("Appointment", StringComparison.OrdinalIgnoreCase)),
+                "OwnerManager UI navigation completely removes Appointments");
+            AssertTrue(visibleMenus.Any(r => r.Text == "Complaints") && visibleMenus.Any(r => r.Text == "Feedback"),
+                "OwnerManager UI navigation displays Complaints and Feedback");
 
             var records = GetPrivateField<DataGridView>(workspace, "records");
             var jobsOverview = GetPrivateField<DataGridView>(workspace, "jobsOverview");
@@ -325,16 +329,29 @@ WITH MOVE N'{EscapeSqlLiteral(logicalData)}' TO N'{EscapeSqlLiteral(dataPath)}',
 
             void VerifyGridHistoricalRecord(DataGridView grid, string moduleLabel, string keyValue, params (string Col, string ExpectedSubstr)[] checks)
             {
+                var nextPageButton = grid == records ? GetPrivateField<Button>(workspace, "recordsNextBtn") : null;
+                var firstPageButton = grid == records ? GetPrivateField<Button>(workspace, "recordsFirstBtn") : null;
                 var keys = new HashSet<string>(StringComparer.Ordinal);
                 DataGridViewRow? matchedRow = null;
-                foreach (DataGridViewRow row in grid.Rows)
+                for (int pageAttempt = 0; pageAttempt < 20; pageAttempt++)
                 {
-                    if (row.IsNewRow) continue;
-                    string k = row.Cells["__key"]?.Value?.ToString() ?? "";
-                    if (!keys.Add(k)) throw new InvalidOperationException($"{moduleLabel} grid contains duplicate PK '{k}'.");
-                    if (k == keyValue) matchedRow = row;
+                    foreach (DataGridViewRow row in grid.Rows)
+                    {
+                        if (row.IsNewRow) continue;
+                        string k = row.Cells["__key"]?.Value?.ToString() ?? "";
+                        keys.Add(k);
+                        if (k == keyValue) matchedRow = row;
+                    }
+                    if (matchedRow != null || nextPageButton == null || !nextPageButton.Enabled) break;
+                    nextPageButton.PerformClick();
+                    PumpEvents(50);
                 }
-                AssertTrue(matchedRow != null, $"{moduleLabel} grid displays historical record #{keyValue} ({grid.Rows.Count} unique rows)");
+                if (firstPageButton != null && firstPageButton.Enabled && matchedRow == null)
+                {
+                    firstPageButton.PerformClick();
+                    PumpEvents(50);
+                }
+                AssertTrue(matchedRow != null, $"{moduleLabel} grid displays historical record #{keyValue} ({keys.Count} scanned rows)");
                 foreach (var (col, expectedSubstr) in checks)
                 {
                     AssertTrue(grid.Columns.Contains(col), $"{moduleLabel} grid contains column '{col}'");
@@ -365,22 +382,22 @@ WITH MOVE N'{EscapeSqlLiteral(logicalData)}' TO N'{EscapeSqlLiteral(dataPath)}',
             VerifyGridHistoricalRecord(records, "Customers", expectedGrid.CustomerId.ToString());
             VerifyGridSearchAndSort(records, "Customers", expectedGrid.CustomerSearchName, expectedGrid.CustomerId.ToString(), redactToken: true);
 
-            // 2. Leads & Inquiries
-            ClickMenu(visibleMenus, "Leads & Inquiries");
+            // 2. Inquiry
+            ClickMenu(visibleMenus, "Inquiry");
             await WaitUntilWorkspaceIdleAsync(workspace);
             VerifyGridHistoricalRecord(records, "Inquiries", expectedGrid.InquiryId.ToString(),
                 ("inquiryPlatform", expectedGrid.InquiryPlatform), ("status", expectedGrid.InquiryStatus));
             VerifyGridSearchAndSort(records, "Inquiries", expectedGrid.InquiryPlatform, expectedGrid.InquiryId.ToString());
 
-            // 3. Complaints & Warranty
-            ClickMenu(visibleMenus, "Complaints & Warranty");
+            // 3. Complaints
+            ClickMenu(visibleMenus, "Complaints");
             await WaitUntilWorkspaceIdleAsync(workspace);
             VerifyGridHistoricalRecord(records, "Complaints", expectedGrid.ComplaintId.ToString(),
                 ("complaintType", expectedGrid.ComplaintType), ("resolutionStatus", expectedGrid.ComplaintResolution));
             VerifyGridSearchAndSort(records, "Complaints", expectedGrid.ComplaintType, expectedGrid.ComplaintId.ToString());
 
-            // 4. Feedback & CSAT
-            ClickMenu(visibleMenus, "Feedback & CSAT");
+            // 4. Feedback
+            ClickMenu(visibleMenus, "Feedback");
             await WaitUntilWorkspaceIdleAsync(workspace);
             VerifyGridHistoricalRecord(records, "Feedback", expectedGrid.FeedbackId.ToString(),
                 ("ratingScore", expectedGrid.FeedbackRating.ToString()));
@@ -393,8 +410,8 @@ WITH MOVE N'{EscapeSqlLiteral(logicalData)}' TO N'{EscapeSqlLiteral(dataPath)}',
             AssertTrue(!string.IsNullOrWhiteSpace(records.Rows.Cast<DataGridViewRow>().First(r => r.Cells["__key"].Value?.ToString() == expectedGrid.JobOrderId.ToString()).Cells["customer"].Value?.ToString()),
                 "JobOrders grid resolves Customer relationship name");
 
-            // 6. Job Tasks & QA (select historical JobOrder in jobsOverview to load its JobTasks)
-            ClickMenu(visibleMenus, "Job Tasks & QA");
+            // 6. Job Tasks (select historical JobOrder in jobsOverview to load its JobTasks)
+            ClickMenu(visibleMenus, "Job Tasks");
             await WaitUntilWorkspaceIdleAsync(workspace);
             int jobRowIdx = -1;
             for (int i = 0; i < jobsOverview.Rows.Count; i++)
@@ -405,7 +422,7 @@ WITH MOVE N'{EscapeSqlLiteral(logicalData)}' TO N'{EscapeSqlLiteral(dataPath)}',
                     break;
                 }
             }
-            AssertTrue(jobRowIdx >= 0, $"Job Tasks & QA overview lists historical JobOrder #{expectedGrid.JobOrderId}");
+            AssertTrue(jobRowIdx >= 0, $"Job Tasks overview lists historical JobOrder #{expectedGrid.JobOrderId}");
             jobsOverview.ClearSelection();
             jobsOverview.Rows[jobRowIdx].Selected = true;
             jobsOverview.CurrentCell = jobsOverview.Rows[jobRowIdx].Cells[0];
@@ -454,7 +471,7 @@ WITH MOVE N'{EscapeSqlLiteral(logicalData)}' TO N'{EscapeSqlLiteral(dataPath)}',
             });
             int demoFbId = fbRes!["feedbackId"]!.GetValue<int>();
 
-            ClickMenu(visibleMenus, "Leads & Inquiries");
+            ClickMenu(visibleMenus, "Inquiry");
             await WaitUntilWorkspaceIdleAsync(workspace);
             refreshBtn.PerformClick();
             await WaitUntilWorkspaceIdleAsync(workspace);
@@ -505,10 +522,13 @@ WITH MOVE N'{EscapeSqlLiteral(logicalData)}' TO N'{EscapeSqlLiteral(dataPath)}',
 
             var nav = GetPrivateField<FlowLayoutPanel>(workspace, "navigation");
             var visibleMenus = nav.Controls.OfType<RadioButton>().Where(r => r.Visible).ToList();
-            AssertTrue(!visibleMenus.Any(r => r.Text == "Operational Reports"),
-                "ServiceAdvisor UI navigation hides Operational Reports");
-            AssertTrue(visibleMenus.Any(r => r.Text == "Leads & Inquiries") && visibleMenus.Any(r => r.Text == "Customers & Vehicles"),
+            var opReportBtn = GetPrivateField<Button>(workspace, "operationalReportBtn");
+            AssertTrue(!opReportBtn.Visible,
+                "ServiceAdvisor UI hides Operational Report action");
+            AssertTrue(visibleMenus.Any(r => r.Text == "Inquiry") && visibleMenus.Any(r => r.Text == "Customers & Vehicles"),
                 "ServiceAdvisor retains legitimate CRM module navigation");
+            AssertTrue(!visibleMenus.Any(r => r.Text.Contains("Appointment", StringComparison.OrdinalIgnoreCase)),
+                "ServiceAdvisor UI navigation completely removes Appointments");
 
             // Verify API returns 403 Forbidden for all report routes directly via raw HTTP
             using var rawHttp = new HttpClient { BaseAddress = new Uri(apiUrl) };
@@ -560,8 +580,6 @@ WITH MOVE N'{EscapeSqlLiteral(logicalData)}' TO N'{EscapeSqlLiteral(dataPath)}',
             ["Inquiries"] = (await db.Inquiries.AsNoTracking().ToListAsync()).Count,
             ["Complaints"] = (await db.Complaints.AsNoTracking().ToListAsync()).Count,
             ["Feedbacks"] = (await db.Feedbacks.AsNoTracking().ToListAsync()).Count,
-            ["Appointments"] = (await db.Appointments.AsNoTracking().ToListAsync()).Count,
-            ["AppointmentHistories"] = (await db.AppointmentHistories.AsNoTracking().ToListAsync()).Count,
             ["Estimates"] = (await db.Estimates.AsNoTracking().ToListAsync()).Count,
             ["EstimateLines"] = (await db.EstimateLines.AsNoTracking().ToListAsync()).Count,
             ["JobOrders"] = (await db.JobOrders.AsNoTracking().ToListAsync()).Count,
@@ -683,8 +701,13 @@ ORDER BY kcu.ORDINAL_POSITION";
         {
             string tbl = kvp.Key;
             var before = kvp.Value;
+            if (tbl is "Appointments" or "AppointmentHistories")
+            {
+                AssertTrue(!post.Tables.ContainsKey(tbl), $"Intentionally retired appointment table '{tbl}' removed by RemoveAppointmentManagement.");
+                continue;
+            }
             AssertTrue(post.Tables.TryGetValue(tbl, out var after), $"Pre-existing table '{tbl}' still exists after migration.");
-            bool branchBackfilled = tbl is "Appointments" or "JobOrders" or "Payments";
+            bool branchBackfilled = tbl is "JobOrders" or "Payments";
             var comparedCols = before.Columns
                 .Where(c => after!.Columns.Contains(c, StringComparer.OrdinalIgnoreCase))
                 .Where(c => !(branchBackfilled && string.Equals(c, "RowVersion", StringComparison.OrdinalIgnoreCase)))

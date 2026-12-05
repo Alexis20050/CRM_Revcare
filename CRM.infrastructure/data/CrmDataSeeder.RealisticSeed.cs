@@ -318,7 +318,6 @@ namespace CRM.infrastructure.data
                     }
                     if (completedOrReleased.Count > 0)
                     {
-                        db.FinalInspectionConfirmed = true;
                         db.SaveChanges();
                     }
 

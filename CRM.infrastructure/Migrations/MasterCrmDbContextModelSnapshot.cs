@@ -59,7 +59,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("JobTaskId");
 
-                    b.ToTable("AssignmentHistory");
+                    b.ToTable("AssignmentHistory", (string)null);
                 });
 
             modelBuilder.Entity("CRM.infrastructure.data.ServiceOffering", b =>
@@ -116,7 +116,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("TaskAssignments");
+                    b.ToTable("TaskAssignments", (string)null);
                 });
 
             modelBuilder.Entity("CRM.infrastructure.data.TaskReview", b =>
@@ -152,7 +152,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("JobTaskId");
 
-                    b.ToTable("TaskReviews");
+                    b.ToTable("TaskReviews", (string)null);
                 });
 
             modelBuilder.Entity("CRM.infrastructure.data.TaskWork", b =>
@@ -201,7 +201,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasKey("JobTaskId");
 
-                    b.ToTable("TaskWork");
+                    b.ToTable("TaskWork", (string)null);
                 });
 
             modelBuilder.Entity("CRM.infrastructure.data.TenantBranch", b =>
@@ -484,135 +484,6 @@ namespace CRM.infrastructure.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
-            modelBuilder.Entity("crm.domain.entities.Appointment", b =>
-                {
-                    b.Property<int>("AppointmentId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("AppointmentId"));
-
-                    b.Property<int?>("BranchId")
-                        .HasColumnType("int");
-
-                    b.Property<string>("CancellationReason")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<DateTime?>("CancelledAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("CancelledBy")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<int?>("CustomerId")
-                        .HasColumnType("int");
-
-                    b.Property<int?>("InquiryId")
-                        .HasColumnType("int");
-
-                    b.Property<int?>("LinkedJobOrderId")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Notes")
-                        .IsRequired()
-                        .HasMaxLength(2000)
-                        .HasColumnType("nvarchar(2000)");
-
-                    b.Property<string>("RequestedServices")
-                        .IsRequired()
-                        .HasMaxLength(1000)
-                        .HasColumnType("nvarchar(1000)");
-
-                    b.Property<byte[]>("RowVersion")
-                        .IsConcurrencyToken()
-                        .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
-
-                    b.Property<DateTime?>("ScheduledEnd")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime>("ScheduledStart")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("ServiceAdvisorUserId")
-                        .HasMaxLength(450)
-                        .HasColumnType("nvarchar(450)");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(30)
-                        .HasColumnType("nvarchar(30)")
-                        .HasDefaultValue("Scheduled");
-
-                    b.Property<int?>("VehicleId")
-                        .HasColumnType("int");
-
-                    b.HasKey("AppointmentId");
-
-                    b.HasIndex("BranchId");
-
-                    b.HasIndex("CustomerId");
-
-                    b.HasIndex("InquiryId");
-
-                    b.HasIndex("LinkedJobOrderId")
-                        .IsUnique()
-                        .HasFilter("[LinkedJobOrderId] IS NOT NULL");
-
-                    b.HasIndex("VehicleId");
-
-                    b.ToTable("Appointments");
-                });
-
-            modelBuilder.Entity("crm.domain.entities.AppointmentHistory", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                    b.Property<string>("Action")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
-
-                    b.Property<string>("Actor")
-                        .IsRequired()
-                        .HasMaxLength(150)
-                        .HasColumnType("nvarchar(150)");
-
-                    b.Property<int>("AppointmentId")
-                        .HasColumnType("int");
-
-                    b.Property<DateTime?>("NewScheduledStart")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime>("OccurredAtUtc")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime?>("PreviousScheduledStart")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("Reason")
-                        .IsRequired()
-                        .HasMaxLength(1000)
-                        .HasColumnType("nvarchar(1000)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AppointmentId");
-
-                    b.ToTable("AppointmentHistories");
-                });
-
             modelBuilder.Entity("crm.domain.entities.AuditEntry", b =>
                 {
                     b.Property<long>("AuditEntryId")
@@ -642,7 +513,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasKey("AuditEntryId");
 
-                    b.ToTable("AuditEntries");
+                    b.ToTable("AuditEntries", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.Company", b =>
@@ -674,7 +545,7 @@ namespace CRM.infrastructure.Migrations
                     b.HasIndex("CompanyCode")
                         .IsUnique();
 
-                    b.ToTable("Companies");
+                    b.ToTable("Companies", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.CompanyDatabase", b =>
@@ -712,7 +583,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("CompanyId");
 
-                    b.ToTable("CompanyDatabases");
+                    b.ToTable("CompanyDatabases", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.Complaint", b =>
@@ -783,7 +654,7 @@ namespace CRM.infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("[SourceFeedbackId] IS NOT NULL");
 
-                    b.ToTable("Complaints");
+                    b.ToTable("Complaints", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.Customer", b =>
@@ -827,7 +698,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("FullName");
 
-                    b.ToTable("Customers");
+                    b.ToTable("Customers", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.Estimate", b =>
@@ -886,7 +757,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("VehicleId");
 
-                    b.ToTable("Estimates");
+                    b.ToTable("Estimates", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.EstimateLine", b =>
@@ -926,7 +797,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("ServiceCatalogId");
 
-                    b.ToTable("EstimateLines");
+                    b.ToTable("EstimateLines", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.Feedback", b =>
@@ -970,7 +841,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("JobOrderId");
 
-                    b.ToTable("Feedbacks");
+                    b.ToTable("Feedbacks", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.Inquiry", b =>
@@ -1036,7 +907,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("VehicleId");
 
-                    b.ToTable("Inquiries");
+                    b.ToTable("Inquiries", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.JobCancellationRequest", b =>
@@ -1117,7 +988,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("Status");
 
-                    b.ToTable("JobCancellationRequests");
+                    b.ToTable("JobCancellationRequests", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.JobOrder", b =>
@@ -1224,7 +1095,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("VehicleId");
 
-                    b.ToTable("JobOrders", t =>
+                    b.ToTable("JobOrders", null, t =>
                         {
                             t.HasCheckConstraint("CK_JobOrders_Estimate", "[TotalEstimatedCost] IS NULL OR [TotalEstimatedCost] >= 0");
                         });
@@ -1300,7 +1171,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("ServiceCatalogId");
 
-                    b.ToTable("JobTasks");
+                    b.ToTable("JobTasks", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.Payment", b =>
@@ -1379,7 +1250,7 @@ namespace CRM.infrastructure.Migrations
                     b.HasIndex("SubmissionId")
                         .IsUnique();
 
-                    b.ToTable("Payments", t =>
+                    b.ToTable("Payments", null, t =>
                         {
                             t.HasCheckConstraint("CK_Payments_Positive", "[AmountPaid] > 0");
                         });
@@ -1452,7 +1323,7 @@ namespace CRM.infrastructure.Migrations
                     b.HasIndex("SubmissionId")
                         .IsUnique();
 
-                    b.ToTable("Refunds");
+                    b.ToTable("Refunds", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.Vehicle", b =>
@@ -1507,7 +1378,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("PlateNumber");
 
-                    b.ToTable("Vehicles");
+                    b.ToTable("Vehicles", (string)null);
                 });
 
             modelBuilder.Entity("crm.domain.entities.WorkshopService", b =>
@@ -1576,7 +1447,7 @@ namespace CRM.infrastructure.Migrations
 
                     b.HasIndex("DisplayName");
 
-                    b.ToTable("Staff");
+                    b.ToTable("Staff", (string)null);
                 });
 
             modelBuilder.Entity("CRM.infrastructure.data.AssignmentHistory", b =>
@@ -1674,53 +1545,6 @@ namespace CRM.infrastructure.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-                });
-
-            modelBuilder.Entity("crm.domain.entities.Appointment", b =>
-                {
-                    b.HasOne("CRM.infrastructure.data.TenantBranch", null)
-                        .WithMany()
-                        .HasForeignKey("BranchId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("crm.domain.entities.Customer", "Customer")
-                        .WithMany()
-                        .HasForeignKey("CustomerId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("crm.domain.entities.Inquiry", "Inquiry")
-                        .WithMany()
-                        .HasForeignKey("InquiryId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("crm.domain.entities.JobOrder", "LinkedJobOrder")
-                        .WithMany()
-                        .HasForeignKey("LinkedJobOrderId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("crm.domain.entities.Vehicle", "Vehicle")
-                        .WithMany()
-                        .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.Navigation("Customer");
-
-                    b.Navigation("Inquiry");
-
-                    b.Navigation("LinkedJobOrder");
-
-                    b.Navigation("Vehicle");
-                });
-
-            modelBuilder.Entity("crm.domain.entities.AppointmentHistory", b =>
-                {
-                    b.HasOne("crm.domain.entities.Appointment", "Appointment")
-                        .WithMany()
-                        .HasForeignKey("AppointmentId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Appointment");
                 });
 
             modelBuilder.Entity("crm.domain.entities.CompanyDatabase", b =>

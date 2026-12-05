@@ -99,6 +99,62 @@ public static class MechanicEligibilityService
     public static bool IsActiveEligibleMechanic(WorkshopStaff? staff) =>
         staff != null && staff.IsActive && IsEligibleWorkshopRole(staff.Role);
 
+    private static readonly HashSet<string> RoleLabelNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Lead Mechanic", "LeadMechanic",
+        "Automotive Mechanic", "AutomotiveMechanic", "Mechanic",
+        "Detailing Technician", "DetailingTechnician",
+        "Service Advisor", "ServiceAdvisor",
+        "Owner / Manager", "OwnerManager", "Owner", "Manager",
+        "Cashier", "Super Admin", "SuperAdmin"
+    };
+
+    public static bool IsRoleLabelName(string? displayName) =>
+        !string.IsNullOrWhiteSpace(displayName) && RoleLabelNames.Contains(displayName.Trim());
+
+    public static MechanicAssignmentValidation ValidateTaskExecution(
+        DbContext context,
+        JobOrder job,
+        JobTask task,
+        string? actorUserId,
+        bool isTechnician)
+    {
+        if (job.IsArchived)
+            return MechanicAssignmentValidation.Failure($"Job Order #{job.JobOrderId} is archived. Tasks cannot be modified.");
+
+        if (job.Status is "Completed" or "Released" or "Cancelled")
+            return MechanicAssignmentValidation.Failure($"Job Order #{job.JobOrderId} is {job.Status}. Tasks on closed or cancelled jobs are read-only.");
+
+        if (job.Status is not ("In Progress" or "QA Checking"))
+            return MechanicAssignmentValidation.Failure("Move the job to In Progress after recording its required 50% downpayment before starting or completing tasks.");
+
+        if (task.Status is "Cancelled" or "Withdrawn")
+            return MechanicAssignmentValidation.Failure($"Task #{task.JobTaskId} is {task.Status} and cannot be executed.");
+
+        if (WorkshopReadinessService.IsJobPendingCancellation(context, job.JobOrderId))
+            return MechanicAssignmentValidation.Failure($"Job Order #{job.JobOrderId} has a pending cancellation request. Task execution is suspended.");
+
+        if (isTechnician)
+        {
+            string? effectiveAssigneeId = context.Set<TaskAssignment>()
+                .AsNoTracking()
+                .Where(a => a.JobTaskId == task.JobTaskId)
+                .Select(a => a.UserId)
+                .FirstOrDefault() ?? job.AssignedMechanicUserId;
+
+            if (string.IsNullOrWhiteSpace(actorUserId) || effectiveAssigneeId != actorUserId)
+            {
+                return MechanicAssignmentValidation.Failure("You are not authorized to update this task. It belongs to another mechanic or the job was reassigned.");
+            }
+
+            var assignmentCheck = ValidateTaskAssignment(context, job, task, actorUserId);
+            if (!assignmentCheck.IsValid)
+                return assignmentCheck;
+        }
+
+        return MechanicAssignmentValidation.Success;
+    }
+
     public static WorkshopJobCategory ClassifyServiceName(string? serviceName)
     {
         if (string.IsNullOrWhiteSpace(serviceName)) return WorkshopJobCategory.Unspecified;
@@ -106,7 +162,10 @@ public static class MechanicEligibilityService
 
         if (clean.Contains("detail") || clean.Contains("wash") || clean.Contains("wax") ||
             clean.Contains("polish") || clean.Contains("ceramic") || clean.Contains("tint") ||
-            clean.Contains("paint protection") || clean.Contains("interior clean"))
+            clean.Contains("paint protection") || clean.Contains("interior clean") ||
+            clean.Contains("buffing") || clean.Contains("headlight") || clean.Contains("degreas") ||
+            clean.Contains("acid rain") || clean.Contains("leather") || clean.Contains("ppf") ||
+            clean.Contains("wrapping"))
         {
             return WorkshopJobCategory.Detailing;
         }
@@ -207,112 +266,119 @@ public static class MechanicEligibilityService
         }
     }
 
+    public static WorkshopJobCategory ResolveTaskCategory(JobTask task, ServiceOffering? catalog = null)
+    {
+        if (!string.IsNullOrWhiteSpace(task.CategorySnapshot))
+        {
+            if (task.CategorySnapshot.Equals("Detailing", StringComparison.OrdinalIgnoreCase)) return WorkshopJobCategory.Detailing;
+            if (task.CategorySnapshot.Equals("Mechanical", StringComparison.OrdinalIgnoreCase)) return WorkshopJobCategory.Mechanical;
+        }
+
+        if (catalog != null && !string.IsNullOrWhiteSpace(catalog.Category))
+        {
+            if (catalog.Category.Equals("Detailing", StringComparison.OrdinalIgnoreCase)) return WorkshopJobCategory.Detailing;
+            if (catalog.Category.Equals("Mechanical", StringComparison.OrdinalIgnoreCase)) return WorkshopJobCategory.Mechanical;
+        }
+
+        string serviceName = !string.IsNullOrWhiteSpace(task.ServiceNameSnapshot)
+            ? task.ServiceNameSnapshot
+            : (!string.IsNullOrWhiteSpace(task.ServiceId) ? task.ServiceId : (task.ServiceCatalog?.Name ?? ""));
+
+        var def = JobServices.DetailedCatalog.FirstOrDefault(c => c.Name.Equals(JobServices.CleanServiceName(serviceName), StringComparison.OrdinalIgnoreCase));
+        if (def != null)
+        {
+            return def.Category.Equals("Detailing", StringComparison.OrdinalIgnoreCase)
+                ? WorkshopJobCategory.Detailing
+                : WorkshopJobCategory.Mechanical;
+        }
+
+        return ClassifyServiceName(serviceName);
+    }
+
+    public static MechanicAssignmentValidation ValidateTaskAssignment(
+        DbContext context,
+        JobOrder job,
+        JobTask task,
+        string? assigneeUserId)
+    {
+        if (!TryResolveAndValidateRole(context, assigneeUserId, out string staffDisplayName, out string staffRole, out WorkshopRoleType roleType, out string? error))
+            return MechanicAssignmentValidation.Failure(error!);
+
+        string serviceName = !string.IsNullOrWhiteSpace(task.ServiceNameSnapshot)
+            ? task.ServiceNameSnapshot
+            : (!string.IsNullOrWhiteSpace(task.ServiceId) ? task.ServiceId : (task.ServiceCatalog?.Name ?? ""));
+        var taskCategory = ResolveTaskCategory(task);
+        if (!IsRoleCompatibleWithJob(roleType, taskCategory, out string? specialtyError))
+        {
+            return MechanicAssignmentValidation.Failure(
+                $"Incompatible task assignment: {specialtyError} (Service: '{serviceName}', Assigned: '{staffDisplayName}', Role: '{staffRole}').");
+        }
+
+        return MechanicAssignmentValidation.Success;
+    }
+
+    public static MechanicAssignmentValidation ValidateJobTeamReadiness(
+        DbContext context,
+        JobOrder job)
+    {
+        var activeTasks = context.Set<JobTask>()
+            .AsNoTracking()
+            .Where(t => t.JobOrderId == job.JobOrderId && t.Status != "Cancelled" && t.Status != "Withdrawn")
+            .ToList();
+
+        if (activeTasks.Count == 0)
+            return MechanicAssignmentValidation.Failure("Job must have at least one authorized service task.");
+
+        var taskIds = activeTasks.Select(t => t.JobTaskId).ToList();
+        var taskAssignMap = context is TenantCrmDbContext
+            ? context.Set<TaskAssignment>().AsNoTracking()
+                .Where(a => taskIds.Contains(a.JobTaskId))
+                .ToDictionary(a => a.JobTaskId, a => a.UserId)
+            : new Dictionary<int, string>();
+
+        bool hasMechanical = false;
+        bool hasDetailing = false;
+        foreach (var t in activeTasks)
+        {
+            var cat = ResolveTaskCategory(t);
+            if (cat == WorkshopJobCategory.Mechanical) hasMechanical = true;
+            if (cat == WorkshopJobCategory.Detailing) hasDetailing = true;
+
+            string? effectiveUserId = taskAssignMap.TryGetValue(t.JobTaskId, out string? taUid) && !string.IsNullOrWhiteSpace(taUid)
+                ? taUid
+                : job.AssignedMechanicUserId;
+
+            if (string.IsNullOrWhiteSpace(effectiveUserId))
+                return MechanicAssignmentValidation.Failure($"Task '{t.ServiceNameSnapshot ?? t.ServiceId}' does not have an assigned specialist.");
+
+            var check = ValidateTaskAssignment(context, job, t, effectiveUserId);
+            if (!check.IsValid)
+                return check;
+        }
+
+        if (hasMechanical && hasDetailing)
+        {
+            if (string.IsNullOrWhiteSpace(job.AssignedMechanicUserId))
+                return MechanicAssignmentValidation.Failure("Mixed Mechanical & Detailing jobs require a Lead Mechanic selected as Job Lead.");
+
+            if (!TryResolveAndValidateRole(context, job.AssignedMechanicUserId, out string leadName, out string leadRole, out WorkshopRoleType leadRoleType, out string? leadError))
+                return MechanicAssignmentValidation.Failure(leadError!);
+
+            if (leadRoleType != WorkshopRoleType.LeadMechanic)
+                return MechanicAssignmentValidation.Failure($"Mixed jobs require a Lead Mechanic as Job Lead (Current: '{leadName}', Role: '{leadRole}').");
+        }
+
+        return MechanicAssignmentValidation.Success;
+    }
+
     public static MechanicAssignmentValidation ValidateAssignment(
         DbContext context,
         JobOrder job,
         string? mechanicUserId,
         IEnumerable<JobTask>? tasks = null)
     {
-        if (string.IsNullOrWhiteSpace(mechanicUserId))
-        {
-            return MechanicAssignmentValidation.Failure("Assign an active eligible mechanic before saving assignment.");
-        }
-
-        // Resolve staff record and role
-        string staffDisplayName;
-        string staffRole;
-        bool isActive;
-
-        if (context is MasterCrmDbContext legacyDb)
-        {
-            var staff = legacyDb.Staff.AsNoTracking().FirstOrDefault(s => s.StaffId == mechanicUserId);
-            if (staff == null)
-            {
-                return MechanicAssignmentValidation.Failure(
-                    "The assigned mechanic was not found in the staff directory. Assign an active eligible mechanic.");
-            }
-            if (!staff.IsActive)
-            {
-                return MechanicAssignmentValidation.Failure(
-                    $"The assigned mechanic '{staff.DisplayName}' is inactive. Reassign the job to an active, eligible mechanic.");
-            }
-            staffDisplayName = staff.DisplayName;
-            staffRole = staff.Role;
-            isActive = staff.IsActive;
-        }
-        else if (context is TenantCrmDbContext tenantDb)
-        {
-            if (tenantDb.StaffValidator != null)
-            {
-                var val = tenantDb.StaffValidator(mechanicUserId);
-                if (val == null || !val.Value.Exists)
-                {
-                    return MechanicAssignmentValidation.Failure(
-                        "The assigned mechanic was not found in the tenant staff directory. Assign an active eligible mechanic.");
-                }
-                if (!val.Value.IsActive)
-                {
-                    return MechanicAssignmentValidation.Failure(
-                        "The assigned mechanic is inactive in this tenant. Reassign the job to an active, eligible mechanic.");
-                }
-                staffDisplayName = mechanicUserId;
-                staffRole = val.Value.Role;
-                isActive = val.Value.IsActive;
-            }
-            else
-            {
-                string tenantId = tenantDb.DatabaseIdentity.AsNoTracking().Select(d => d.TenantId).FirstOrDefault() ?? "tenant-a";
-                try
-                {
-                    string conn = Environment.GetEnvironmentVariable("REVCARE_PLATFORM_MASTER")
-                        ?? "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_PlatformMaster;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30";
-                    using var master = new PlatformMasterDbContext(new DbContextOptionsBuilder<PlatformMasterDbContext>()
-                        .UseSqlServer(conn, sql => sql.EnableRetryOnFailure(3)).Options);
-                    var membership = master.Memberships.AsNoTracking().FirstOrDefault(m => m.TenantId == tenantId && m.UserId == mechanicUserId);
-                    if (membership == null)
-                    {
-                        return MechanicAssignmentValidation.Failure(
-                            "The assigned mechanic does not have active membership in the current tenant. Assign an active eligible mechanic.");
-                    }
-                    if (!membership.IsActive)
-                    {
-                        return MechanicAssignmentValidation.Failure(
-                            "The assigned mechanic is inactive in this tenant. Reassign the job to an active, eligible mechanic.");
-                    }
-                    staffDisplayName = membership.DisplayName ?? mechanicUserId;
-                    staffRole = membership.Role;
-                    isActive = membership.IsActive;
-                }
-                catch (InvalidOperationException)
-                {
-                    throw;
-                }
-                catch
-                {
-                    var localProfile = tenantDb.Staff.AsNoTracking().FirstOrDefault(s => s.UserId == mechanicUserId);
-                    if (localProfile == null)
-                    {
-                        return MechanicAssignmentValidation.Failure(
-                            "The assigned mechanic was not found in the tenant staff directory. Assign an active eligible mechanic.");
-                    }
-                    staffDisplayName = localProfile.DisplayName;
-                    staffRole = "AutomotiveMechanic"; // Fallback default
-                    isActive = true;
-                }
-            }
-        }
-        else
-        {
-            return MechanicAssignmentValidation.Failure("Unsupported database context for staff validation.");
-        }
-
-        // Validate Role Eligibility
-        var roleType = NormalizeRole(staffRole);
-        if (!IsEligibleWorkshopRole(roleType))
-        {
-            return MechanicAssignmentValidation.Failure(
-                $"The assigned staff member '{staffDisplayName}' has role '{staffRole}', which is not an eligible workshop mechanic role. Only Lead Mechanic, Automotive Mechanic, and Detailing Technician may be assigned.");
-        }
+        if (!TryResolveAndValidateRole(context, mechanicUserId, out string staffDisplayName, out string staffRole, out WorkshopRoleType roleType, out string? error))
+            return MechanicAssignmentValidation.Failure(error!);
 
         // Validate Service Category & Specialty Compatibility
         IEnumerable<JobTask> jobTasks = tasks ?? job.Tasks;
@@ -329,5 +395,246 @@ public static class MechanicEligibilityService
         }
 
         return MechanicAssignmentValidation.Success;
+    }
+
+    private static bool TryResolveAndValidateRole(
+        DbContext context,
+        string? mechanicUserId,
+        out string staffDisplayName,
+        out string staffRole,
+        out WorkshopRoleType roleType,
+        out string? errorMessage)
+    {
+        staffDisplayName = string.Empty;
+        staffRole = string.Empty;
+        roleType = WorkshopRoleType.Unknown;
+        errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(mechanicUserId))
+        {
+            errorMessage = "Assign an active eligible mechanic before saving assignment.";
+            return false;
+        }
+
+        if (context is MasterCrmDbContext legacyDb)
+        {
+            var staff = legacyDb.Staff.AsNoTracking().FirstOrDefault(s => s.StaffId == mechanicUserId);
+            if (staff == null)
+            {
+                errorMessage = "The assigned mechanic was not found in the staff directory. Assign an active eligible mechanic.";
+                return false;
+            }
+            if (!staff.IsActive)
+            {
+                errorMessage = $"The assigned mechanic '{staff.DisplayName}' is inactive. Reassign the job to an active, eligible mechanic.";
+                return false;
+            }
+            staffDisplayName = staff.DisplayName;
+            staffRole = staff.Role;
+        }
+        else if (context is TenantCrmDbContext tenantDb)
+        {
+            if (tenantDb.StaffValidator != null)
+            {
+                (bool Exists, bool IsActive, string Role)? val;
+                try
+                {
+                    val = tenantDb.StaffValidator(mechanicUserId);
+                }
+                catch
+                {
+                    errorMessage = "Unable to verify workshop staff membership and role in the central directory. Ensure the staff validator or platform directory is available.";
+                    return false;
+                }
+
+                if (val != null && val.Value.Exists)
+                {
+                    if (!val.Value.IsActive)
+                    {
+                        errorMessage = "The assigned mechanic is inactive in this tenant. Reassign the job to an active, eligible mechanic.";
+                        return false;
+                    }
+                    staffDisplayName = mechanicUserId;
+                    staffRole = val.Value.Role;
+                }
+                else if (TryResolveDirectoryStaff(tenantDb, mechanicUserId, out var dirName, out var dirRole, out var dirActive))
+                {
+                    if (!dirActive)
+                    {
+                        errorMessage = $"The assigned workshop technician '{dirName}' is inactive. Reassign the job to an active, eligible mechanic.";
+                        return false;
+                    }
+                    staffDisplayName = dirName;
+                    staffRole = dirRole;
+                }
+                else if (TryResolveLegacyTenantStaff(tenantDb, mechanicUserId, out var legacyName, out var legacyRole, out var legacyActive))
+                {
+                    if (!legacyActive)
+                    {
+                        errorMessage = $"The assigned historical mechanic '{legacyName}' is inactive in the staff directory. Reassign the job to an active, eligible mechanic.";
+                        return false;
+                    }
+                    staffDisplayName = legacyName;
+                    staffRole = legacyRole;
+                }
+                else
+                {
+                    errorMessage = "The assigned mechanic was not found in the tenant staff directory. Assign an active eligible mechanic.";
+                    return false;
+                }
+            }
+            else
+            {
+                try
+                {
+                    string tenantId = tenantDb.DatabaseIdentity.AsNoTracking().Select(d => d.TenantId).FirstOrDefault() ?? "tenant-a";
+                    string conn = Environment.GetEnvironmentVariable("REVCARE_PLATFORM_MASTER")
+                        ?? "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_PlatformMaster;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30";
+                    using var master = new PlatformMasterDbContext(new DbContextOptionsBuilder<PlatformMasterDbContext>()
+                        .UseSqlServer(conn, sql => sql.EnableRetryOnFailure(3)).Options);
+                    var membership = master.Memberships.AsNoTracking().FirstOrDefault(m => m.TenantId == tenantId && m.UserId == mechanicUserId);
+                    if (membership != null)
+                    {
+                        if (!membership.IsActive)
+                        {
+                            errorMessage = "The assigned mechanic is inactive in this tenant. Reassign the job to an active, eligible mechanic.";
+                            return false;
+                        }
+                        staffDisplayName = membership.DisplayName ?? mechanicUserId;
+                        staffRole = membership.Role;
+                    }
+                    else if (TryResolveDirectoryStaff(tenantDb, mechanicUserId, out var dirName, out var dirRole, out var dirActive))
+                    {
+                        if (!dirActive)
+                        {
+                            errorMessage = $"The assigned workshop technician '{dirName}' is inactive. Reassign the job to an active, eligible mechanic.";
+                            return false;
+                        }
+                        staffDisplayName = dirName;
+                        staffRole = dirRole;
+                    }
+                    else if (TryResolveLegacyTenantStaff(tenantDb, mechanicUserId, out var legacyName, out var legacyRole, out var legacyActive))
+                    {
+                        if (!legacyActive)
+                        {
+                            errorMessage = $"The assigned historical mechanic '{legacyName}' is inactive in the staff directory. Reassign the job to an active, eligible mechanic.";
+                            return false;
+                        }
+                        staffDisplayName = legacyName;
+                        staffRole = legacyRole;
+                    }
+                    else
+                    {
+                        errorMessage = "The assigned mechanic does not have active membership in the current tenant. Assign an active eligible mechanic.";
+                        return false;
+                    }
+                }
+                catch (InvalidOperationException ex) when (ex.InnerException is null)
+                {
+                    throw;
+                }
+                catch
+                {
+                    errorMessage = "Unable to verify workshop staff membership and role in the central directory. Ensure the staff validator or platform directory is available.";
+                    return false;
+                }
+            }
+        }
+        else
+        {
+            errorMessage = "Unsupported database context for staff validation.";
+            return false;
+        }
+
+        roleType = NormalizeRole(staffRole);
+        if (!IsEligibleWorkshopRole(roleType))
+        {
+            errorMessage = $"The assigned staff member '{staffDisplayName}' has role '{staffRole}', which is not an eligible workshop mechanic role. Only Lead Mechanic, Automotive Mechanic, and Detailing Technician may be assigned.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool TryResolveDirectoryStaff(
+        TenantCrmDbContext tenantDb,
+        string mechanicUserId,
+        out string displayName,
+        out string role,
+        out bool isActive)
+    {
+        displayName = string.Empty;
+        role = string.Empty;
+        isActive = false;
+
+        if (string.IsNullOrWhiteSpace(mechanicUserId))
+            return false;
+
+        try
+        {
+            var dir = tenantDb.Staff.AsNoTracking().FirstOrDefault(s => s.UserId == mechanicUserId);
+            if (dir == null || dir.HasLoginAccount || string.IsNullOrWhiteSpace(dir.Role))
+                return false;
+
+            displayName = dir.DisplayName;
+            role = dir.Role;
+            isActive = dir.IsActive;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryResolveLegacyTenantStaff(
+        TenantCrmDbContext tenantDb,
+        string mechanicUserId,
+        out string displayName,
+        out string role,
+        out bool isActive)
+    {
+        displayName = string.Empty;
+        role = string.Empty;
+        isActive = false;
+
+        // Only match explicit non-GUID historical StaffId keys in dbo.Staff; never match by name or GUIDs.
+        if (string.IsNullOrWhiteSpace(mechanicUserId) || Guid.TryParse(mechanicUserId, out _) || !tenantDb.Database.IsRelational())
+            return false;
+
+        try
+        {
+            var conn = tenantDb.Database.GetDbConnection();
+            bool closeAfter = conn.State != System.Data.ConnectionState.Open;
+            if (closeAfter) conn.Open();
+            try
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "IF COL_LENGTH('dbo.Staff', 'StaffId') IS NOT NULL SELECT TOP (1) DisplayName, Role, IsActive FROM dbo.Staff WHERE StaffId = @staffId";
+                var param = cmd.CreateParameter();
+                param.ParameterName = "@staffId";
+                param.Value = mechanicUserId;
+                cmd.Parameters.Add(param);
+
+                using var reader = cmd.ExecuteReader();
+                if (reader.Read())
+                {
+                    displayName = reader.IsDBNull(0) ? mechanicUserId : reader.GetString(0);
+                    role = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                    isActive = !reader.IsDBNull(2) && reader.GetBoolean(2);
+                    return true;
+                }
+            }
+            finally
+            {
+                if (closeAfter) conn.Close();
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
     }
 }

@@ -1,22 +1,46 @@
-﻿{
+{
   "$schema": "https://json.schemastore.org/launchsettings.json",
   "profiles": {
     "http": {
       "commandName": "Project",
+      "commandLineArgs": "--allow-prototype",
       "dotnetRunMessages": true,
       "launchBrowser": false,
       "applicationUrl": "http://localhost:5062",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ConnectionStrings__PlatformMaster": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_PlatformMaster;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30",
+        "ConnectionStrings__TenantA": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_TenantA;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30",
+        "ConnectionStrings__TenantB": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_TenantB;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30",
+        "ConnectionStrings__TenantC": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_TenantC;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30"
       }
     },
     "https": {
+      "commandName": "Project",
+      "commandLineArgs": "--allow-prototype",
+      "dotnetRunMessages": true,
+      "launchBrowser": false,
+      "applicationUrl": "https://localhost:7105;http://localhost:5062",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ConnectionStrings__PlatformMaster": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_PlatformMaster;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30",
+        "ConnectionStrings__TenantA": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_TenantA;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30",
+        "ConnectionStrings__TenantB": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_TenantB;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30",
+        "ConnectionStrings__TenantC": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_TenantC;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30"
+      }
+    },
+    "Demo": {
       "commandName": "Project",
       "dotnetRunMessages": true,
       "launchBrowser": false,
       "applicationUrl": "https://localhost:7105;http://localhost:5062",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "REVCARE_ENVIRONMENT": "DEMO",
+        "ConnectionStrings__PlatformMaster": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_Demo_Master;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30",
+        "ConnectionStrings__TenantA": "Server=(localdb)\\MSSQLLocalDB;Database=RevCare_Demo_TenantA;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=30",
+        "ConnectionStrings__TenantB": "",
+        "ConnectionStrings__TenantC": ""
       }
     }
   }

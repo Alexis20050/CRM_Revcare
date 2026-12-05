@@ -54,7 +54,147 @@ public static class WorkshopReadinessService
         return new TaskProgressSummary(total, completed, ongoing, pending, attention, pct, text);
     }
 
-    public static ReadinessResult EvaluateStartWork(DbContext db, JobOrder job)
+    public sealed record TermsAcceptanceEvidence(
+        int JobOrderId,
+        string Version,
+        string? PolicyTitle,
+        string? PolicyContentHash,
+        string CustomerName,
+        string AcceptanceMethod,
+        string Actor,
+        DateTime AcceptedAtUtc,
+        string? Notes,
+        string RawChanges);
+
+    public static bool TryParseTermsAcceptanceEvidence(
+        string? changesJson,
+        int expectedJobOrderId,
+        string defaultActor,
+        DateTime defaultOccurredAtUtc,
+        out TermsAcceptanceEvidence? evidence)
+    {
+        evidence = null;
+        if (string.IsNullOrWhiteSpace(changesJson))
+            return false;
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(changesJson);
+            var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return false;
+
+            if (!TryGetIntProperty(root, "jobOrderId", "JobOrderId", out int parsedJobId) || parsedJobId != expectedJobOrderId)
+                return false;
+
+            if (!TryGetBoolProperty(root, "customerAcknowledged", "CustomerAcknowledged", out bool acknowledged) || !acknowledged)
+                return false;
+
+            string? version = GetStringProperty(root, "version", "Version");
+            if (string.IsNullOrWhiteSpace(version))
+                return false;
+
+            string? policyTitle = GetStringProperty(root, "policyTitle", "PolicyTitle");
+            string? policyContentHash = GetStringProperty(root, "policyContentHash", "PolicyContentHash");
+            string customerName = GetStringProperty(root, "customerName", "CustomerName") ?? "Customer";
+            string method = GetStringProperty(root, "acceptanceMethod", "AcceptanceMethod") ?? "Digital Intake Form";
+            string actor = GetStringProperty(root, "actor", "Actor") ?? defaultActor;
+            string? notes = GetStringProperty(root, "notes", "Notes");
+            DateTime acceptedAtUtc = defaultOccurredAtUtc;
+            if (root.TryGetProperty("acceptedAtUtc", out var dtProp) && dtProp.TryGetDateTime(out var parsedDt))
+                acceptedAtUtc = parsedDt;
+
+            evidence = new TermsAcceptanceEvidence(
+                parsedJobId,
+                version.Trim(),
+                policyTitle,
+                policyContentHash,
+                customerName,
+                method,
+                actor,
+                acceptedAtUtc,
+                notes,
+                changesJson);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryGetIntProperty(System.Text.Json.JsonElement root, string name1, string name2, out int value)
+    {
+        if (root.TryGetProperty(name1, out var p1) && p1.TryGetInt32(out value)) return true;
+        if (root.TryGetProperty(name2, out var p2) && p2.TryGetInt32(out value)) return true;
+        value = 0;
+        return false;
+    }
+
+    private static bool TryGetBoolProperty(System.Text.Json.JsonElement root, string name1, string name2, out bool value)
+    {
+        if (root.TryGetProperty(name1, out var p1) && (p1.ValueKind == System.Text.Json.JsonValueKind.True || p1.ValueKind == System.Text.Json.JsonValueKind.False))
+        {
+            value = p1.GetBoolean();
+            return true;
+        }
+        if (root.TryGetProperty(name2, out var p2) && (p2.ValueKind == System.Text.Json.JsonValueKind.True || p2.ValueKind == System.Text.Json.JsonValueKind.False))
+        {
+            value = p2.GetBoolean();
+            return true;
+        }
+        value = false;
+        return false;
+    }
+
+    private static string? GetStringProperty(System.Text.Json.JsonElement root, string name1, string name2)
+    {
+        if (root.TryGetProperty(name1, out var p1) && p1.ValueKind == System.Text.Json.JsonValueKind.String) return p1.GetString();
+        if (root.TryGetProperty(name2, out var p2) && p2.ValueKind == System.Text.Json.JsonValueKind.String) return p2.GetString();
+        return null;
+    }
+
+    public static List<TermsAcceptanceEvidence> GetTermsAcceptancesForJob(TenantCrmDbContext tc, int jobOrderId)
+    {
+        var entries = tc.AuditEntries.AsNoTracking()
+            .Where(a => a.EntityType == "JobOrder" && a.Action == "TermsAcceptance")
+            .OrderByDescending(a => a.OccurredAtUtc)
+            .ToList();
+
+        var results = new List<TermsAcceptanceEvidence>();
+        foreach (var entry in entries)
+        {
+            if (TryParseTermsAcceptanceEvidence(entry.Changes, jobOrderId, entry.Actor, entry.OccurredAtUtc, out var ev) && ev != null)
+                results.Add(ev);
+        }
+        return results;
+    }
+
+    public static (bool Accepted, string? Version) GetTermsAcceptanceInfo(DbContext db, JobOrder job)
+    {
+        if (db is TenantCrmDbContext tc)
+        {
+            var latest = GetTermsAcceptancesForJob(tc, job.JobOrderId).FirstOrDefault();
+            return latest != null ? (true, latest.Version) : (false, null);
+        }
+
+        if (db is MasterCrmDbContext mc)
+        {
+            var entries = mc.AuditEntries.AsNoTracking()
+                .Where(a => a.EntityType == "JobOrder" && a.Action == "TermsAcceptance")
+                .OrderByDescending(a => a.OccurredAtUtc)
+                .ToList();
+            foreach (var entry in entries)
+            {
+                if (TryParseTermsAcceptanceEvidence(entry.Changes, job.JobOrderId, entry.Actor, entry.OccurredAtUtc, out var ev) && ev != null)
+                    return (true, ev.Version);
+            }
+        }
+
+        return (false, null);
+    }
+
+    public static ReadinessResult EvaluateStartWork(DbContext db, JobOrder job, bool requireTermsAcceptance = false)
     {
         var satisfied = new List<string>();
         var missing = new List<string>();
@@ -98,28 +238,33 @@ public static class WorkshopReadinessService
         if (netPaid < requiredDeposit)
             missing.Add($"A 50% deposit of ₱{requiredDeposit:N2} is required before work can start (Net paid: ₱{netPaid:N2}). Remaining deposit: ₱{Math.Max(0, requiredDeposit - netPaid):N2}.");
         else
+            satisfied.Add($"50% deposit satisfied (Net paid: ₱{netPaid:N2})");
+
+        if (requireTermsAcceptance)
+        {
+            var (termsAccepted, termsVer) = GetTermsAcceptanceInfo(db, job);
+            if (!termsAccepted)
+                missing.Add("Customer terms and conditions acceptance is required before starting work.");
+            else
+                satisfied.Add($"Terms accepted ({termsVer ?? "v1.0"})");
+        }
             satisfied.Add($"Deposit satisfied (Paid: ₱{netPaid:N2} >= ₱{requiredDeposit:N2})");
 
-        // Mechanic requirement
-        if (string.IsNullOrWhiteSpace(job.AssignedMechanicUserId))
-        {
-            missing.Add("An active eligible mechanic must be assigned before work can start.");
-        }
-        else
-        {
-            var mechValidation = MechanicEligibilityService.ValidateAssignment(db, job, job.AssignedMechanicUserId);
-            if (!mechValidation.IsValid)
-                missing.Add(mechValidation.ErrorMessage ?? "Assigned mechanic is not eligible for this job.");
-            else
-                satisfied.Add($"Eligible mechanic assigned: {job.AssignedMechanicDisplay}");
-        }
-
-        // Services/tasks requirement
+        // Services & team assignment requirement (supports split task specialists + Lead Mechanic on mixed jobs)
         int taskCount = db.Set<JobTask>().Count(t => t.JobOrderId == job.JobOrderId && t.Status != "Cancelled" && t.Status != "Withdrawn");
         if (taskCount == 0)
+        {
             missing.Add("Job must have at least one authorized service task.");
+        }
         else
+        {
             satisfied.Add($"{taskCount} service task(s) assigned");
+            var teamValidation = MechanicEligibilityService.ValidateJobTeamReadiness(db, job);
+            if (!teamValidation.IsValid)
+                missing.Add(teamValidation.ErrorMessage ?? "An active eligible mechanic or split specialist team must be assigned before work can start.");
+            else
+                satisfied.Add($"Eligible workshop team assigned: {job.AssignedMechanicDisplay}");
+        }
 
         if (missing.Count > 0)
             return ReadinessResult.Denied(missing[0], missing, satisfied);
@@ -253,11 +398,6 @@ public static class WorkshopReadinessService
             missing.Add($"{unfinished} service task(s) still unfinished. All tasks must be completed first.");
         else
             satisfied.Add("All required service tasks are completed");
-
-        if (!inspectionConfirmed)
-            missing.Add("Final inspection must pass before completing the job order.");
-        else
-            satisfied.Add("Final inspection confirmed passed");
 
         if (IsJobPendingCancellation(db, job.JobOrderId))
             missing.Add("Job has an active cancellation request pending review.");
@@ -459,5 +599,117 @@ public static class WorkshopReadinessService
         return mDb.JobCancellationRequests.Local.Any(r => r.JobOrderId == jobOrderId && (r.Status == "Pending Review" || r.Status == "Requires Information" || r.Status == "Approved" || r.Status == "Pending Refund"))
             || (!mDb.JobCancellationRequests.Local.Any(r => r.JobOrderId == jobOrderId && (r.Status == "Completed" || r.Status == "Rejected" || r.Status == "Withdrawn"))
                 && mDb.JobCancellationRequests.Any(r => r.JobOrderId == jobOrderId && (r.Status == "Pending Review" || r.Status == "Requires Information" || r.Status == "Approved" || r.Status == "Pending Refund")));
+    }
+
+    public sealed record FinancialSettlementSnapshot(
+        decimal NetPaid,
+        decimal TotalPaid,
+        decimal TotalVoided,
+        decimal TotalRefunded,
+        decimal RequiredDeposit,
+        decimal RemainingDeposit,
+        bool DepositSatisfied,
+        bool HasDepositDeficiency,
+        int UnknownPurposePaymentCount,
+        decimal? CollectibleBalance,
+        bool HasUnresolvedCancellation,
+        string SettlementStatus);
+
+    public sealed record JobReadinessDetailSnapshot(
+        bool CanAdvanceStage,
+        ReadinessResult StartWorkReadiness,
+        bool HasTimestampAnomaly,
+        decimal? CollectibleBalance);
+
+    public static FinancialSettlementSnapshot EvaluateFinancialSettlement(DbContext db, JobOrder job)
+    {
+        var payments = db.Set<Payment>().AsNoTracking()
+            .Where(p => p.JobOrderId == job.JobOrderId)
+            .ToList();
+
+        var validPayments = payments.Where(p => !p.IsVoided).ToList();
+        var voidedPayments = payments.Where(p => p.IsVoided).ToList();
+
+        decimal totalPaid = validPayments.Sum(p => p.AmountPaid);
+        decimal totalVoided = voidedPayments.Sum(p => p.AmountPaid);
+        int unknownPurposeCount = validPayments.Count(p =>
+            string.Equals(p.PaymentPurpose, "Unknown", StringComparison.OrdinalIgnoreCase));
+
+        decimal totalRefunded = db.Set<Refund>().AsNoTracking()
+            .Where(r => r.JobOrderId == job.JobOrderId)
+            .Sum(r => (decimal?)r.Amount) ?? 0m;
+
+        decimal netPaid = Math.Max(0m, totalPaid - totalRefunded);
+        decimal cost = job.TotalEstimatedCost ?? 0m;
+        decimal requiredDeposit = cost > 0m
+            ? decimal.Round(cost * 0.5m, 2, MidpointRounding.AwayFromZero)
+            : 0m;
+        decimal remainingDeposit = Math.Max(0m, requiredDeposit - netPaid);
+        bool depositSatisfied = cost <= 0m || netPaid >= requiredDeposit;
+        bool hasDepositDeficiency = job.Status is "In Progress" or "Completed" && !depositSatisfied;
+
+        if (job.Status == "Cancelled")
+        {
+            var completedCancel = db.Set<JobCancellationRequest>().AsNoTracking()
+                .Where(r => r.JobOrderId == job.JobOrderId && r.Status == "Completed")
+                .OrderByDescending(r => r.RequestId)
+                .FirstOrDefault();
+
+            if (completedCancel != null)
+            {
+                decimal collectible = Math.Max(0m, completedCancel.IncurredCharges - netPaid);
+                string cancStatus = collectible > 0m ? "Cancelled — Balance Due" : "Cancelled — Settled";
+                return new FinancialSettlementSnapshot(
+                    netPaid, totalPaid, totalVoided, totalRefunded,
+                    requiredDeposit, remainingDeposit, depositSatisfied, hasDepositDeficiency,
+                    unknownPurposeCount, collectible, false, cancStatus);
+            }
+
+            if (netPaid > 0m || IsJobPendingCancellation(db, job.JobOrderId))
+            {
+                return new FinancialSettlementSnapshot(
+                    netPaid, totalPaid, totalVoided, totalRefunded,
+                    requiredDeposit, remainingDeposit, depositSatisfied, hasDepositDeficiency,
+                    unknownPurposeCount, null, true, "Cancelled — Unresolved Settlement");
+            }
+
+            return new FinancialSettlementSnapshot(
+                netPaid, totalPaid, totalVoided, totalRefunded,
+                requiredDeposit, remainingDeposit, depositSatisfied, hasDepositDeficiency,
+                unknownPurposeCount, 0m, false, "Cancelled — Settled");
+        }
+
+        decimal activeCollectible = Math.Max(0m, cost - netPaid);
+        string activeStatus = cost > 0m && netPaid >= cost
+            ? "Paid in Full"
+            : (depositSatisfied && netPaid > 0m ? "Deposit Paid" : "Unpaid");
+
+        return new FinancialSettlementSnapshot(
+            netPaid, totalPaid, totalVoided, totalRefunded,
+            requiredDeposit, remainingDeposit, depositSatisfied, hasDepositDeficiency,
+            unknownPurposeCount, activeCollectible, false, activeStatus);
+    }
+
+    public static JobReadinessDetailSnapshot EvaluateJobReadinessDetail(DbContext db, JobOrder job)
+    {
+        var startWorkReadiness = EvaluateStartWork(db, job, requireTermsAcceptance: false);
+        ReadinessResult active = job.Status switch
+        {
+            "In Queue" => startWorkReadiness,
+            "In Progress" => EvaluateCompleteJob(db, job),
+            "Completed" => EvaluateReleaseVehicle(db, job),
+            _ => ReadinessResult.Denied($"Stage '{job.Status}' cannot advance further.")
+        };
+
+        var settlement = EvaluateFinancialSettlement(db, job);
+        bool hasTimestampAnomaly =
+            (job.Status == "In Queue" && job.StartedAt != default) ||
+            (job.Status == "In Progress" && job.StartedAt == default);
+
+        return new JobReadinessDetailSnapshot(
+            active.IsPermitted,
+            startWorkReadiness,
+            hasTimestampAnomaly,
+            settlement.CollectibleBalance);
     }
 }

@@ -114,8 +114,8 @@ namespace BusinessRules.Smoke
             // Complete task
             using (var c = factory()) { var t = c.JobTasks.First(x => x.JobOrderId == rId); t.Status = "Done"; c.SaveChanges(); }
 
-            // Move to Completed with final inspection confirmed
-            using (var c = factory()) { c.FinalInspectionConfirmed = true; var j = c.JobOrders.Find(rId)!; j.Status = "Completed"; j.CompletedAt = DateTime.Now; c.SaveChanges(); }
+            // Move to Completed directly after tasks Done
+            using (var c = factory()) { var j = c.JobOrders.Find(rId)!; j.Status = "Completed"; j.CompletedAt = DateTime.Now; c.SaveChanges(); }
 
             // Verify Completed but unreleased job rejected from archiving
             using (var c = factory())

@@ -77,7 +77,7 @@ namespace CRM_Revcare_
                             isSuperAdmin = resolution.IsSuperAdmin;
                             accessibleTenants = resolution.Tenants;
                             return isSuperAdmin || (accessibleTenants != null && accessibleTenants.Count > 0);
-                        });
+                        }, () => api.CheckHealthAsync());
 
                         if (tenantLogin.ShowDialog() != DialogResult.OK) break;
 
@@ -97,7 +97,7 @@ namespace CRM_Revcare_
                             var t = accessibleTenants[0];
                             api.CompanyName = t.DisplayName;
                             AuthenticateBeforeWorkspace(api, chosenUsername, chosenPassword, t.TenantId);
-                            using var workspace = new TenantWorkspaceForm(api);
+                            using var workspace = new TenantWorkspaceForm(api, !args.Contains("--all-modules"));
                             Application.Run(workspace);
                             if (!workspace.LogoutRequested) break;
                             continue;
@@ -120,7 +120,7 @@ namespace CRM_Revcare_
                             {
                                 api.CompanyName = choice.DisplayName;
                                 AuthenticateBeforeWorkspace(api, chosenUsername, chosenPassword, choice.TenantId);
-                                using var workspace = new TenantWorkspaceForm(api);
+                                using var workspace = new TenantWorkspaceForm(api, !args.Contains("--all-modules"));
                                 Application.Run(workspace);
                                 if (!workspace.LogoutRequested) break;
                             }

@@ -50,7 +50,7 @@ try
     var job = new JobOrder { CustomerId = customer.CustomerId, EstimateId = "Test", TotalEstimatedCost = 1000, StartedAt = DateTime.Now.AddHours(-2) };
     db.Add(job); db.SaveChanges();
     int id = job.JobOrderId;
-    void Stage(string status) { using var c = Create(); c.FinalInspectionConfirmed = status == "Completed"; c.JobOrders.Find(id).Status = status; c.SaveChanges(); }
+    void Stage(string status) { using var c = Create(); c.JobOrders.Find(id).Status = status; c.SaveChanges(); }
     void Pay(decimal amount, bool credit = false) { using var c = Create(); c.Add(new Payment { JobOrderId = id, AmountPaid = amount, AllowCustomerCredit = credit }); c.SaveChanges(); }
     Reject(() => Stage("Completed"), "Skipped stages rejected");
     Reject(() => Stage("In Progress"), "50 percent deposit enforced");
@@ -66,17 +66,18 @@ try
     var task = new JobTask { JobOrderId = id, ServiceId = "Inspection" }; db.Add(task); db.SaveChanges();
     Reject(() => Stage("QA Checking"), "Separate QA stage is retired");
     Reject(() => Stage("Completed"), "Pending task blocks completion");
+    var cancelledTask = new JobTask { JobOrderId = id, ServiceId = "Optional Inspection", Status = "Cancelled" };
+    db.Add(cancelledTask);
     task.Status = "Done"; db.SaveChanges();
-    Reject(() => { using var c = Create(); c.JobOrders.Find(id).Status = "Completed"; c.SaveChanges(); }, "Completion requires inspection confirmation");
-    // Simulate a historical row created before the four-stage rollout.
-    db.Database.ExecuteSqlInterpolated($"UPDATE JobOrders SET Status = 'QA Checking' WHERE JobOrderId = {id}");
+    Check(WorkshopReadinessService.EvaluateCompleteJob(db, db.JobOrders.Find(id)!).IsPermitted,
+        "Cancelled task does not block job completion once active tasks are Done");
     Stage("Completed");
     Reject(() => { using var c = Create(); var j = c.JobOrders.Find(id); j.AssignedMechanicUserId = "pedro.santos"; j.AssignedMechanic = "Pedro Santos"; c.SaveChanges(); }, "Completed job cannot be reassigned");
     using (var c = Create())
     {
         var completed = c.JobOrders.Find(id);
         Check(completed.CompletedAt.HasValue && completed.TurnaroundHours >= 2, "Completion timestamp and lead time");
-        Check(completed.Status == "Completed" && c.AuditEntries.Any(a => a.Action == "FinalInspectionApproved"), "Historical QA job completes with an audited inspection confirmation");
+        Check(completed.Status == "Completed" && c.AuditEntries.Any(a => a.Action == "JobCompleted"), "Job completes directly when all active tasks are Done without separate QA gate");
     }
     Reject(() => Stage("Released"), "Outstanding balance blocks release");
     Reject(() => Pay(501), "Overpayment rejected");
@@ -145,61 +146,6 @@ try
         c.SaveChanges();
         var reloadedEst = c.Estimates.Include(e => e.Lines).Single(e => e.EstimateId == est.EstimateId);
         Check(reloadedEst.Lines.First().UnitPrice == 3500m, "3NF: Service catalog price changes do not overwrite past agreed prices");
-    }
-
-    // --- Workshop Appointment Workflow Checks ---
-    using (var c = Create())
-    {
-        var appt = new Appointment
-        {
-            CustomerId = customer.CustomerId,
-            ScheduledStart = DateTime.Today.AddDays(1).AddHours(9),
-            ScheduledEnd = DateTime.Today.AddDays(1).AddHours(10),
-            RequestedServices = "Full Brake Overhaul",
-            Status = "Scheduled"
-        };
-        c.Appointments.Add(appt);
-        c.SaveChanges();
-
-        // Reschedule
-        appt.ScheduledStart = DateTime.Today.AddDays(2).AddHours(14);
-        c.SaveChanges();
-        Check(c.AuditEntries.Any(a => a.EntityType == "Appointment" && a.Action == "Rescheduled"), "Appointment: Rescheduling recorded in audit history");
-
-        // Cancel requires reason
-        Reject(() => { using var c2 = Create(); var a2 = c2.Appointments.Find(appt.AppointmentId); a2.Status = "Cancelled"; a2.CancellationReason = ""; c2.SaveChanges(); }, "Appointment: Cancellation requires reason");
-
-        // Check-in creates job order idempotently
-        var activeCust = new Customer { FullName = "Active Appointment Customer", ContactNumber = "09172223333", IsActive = true };
-        c.Customers.Add(activeCust);
-        c.SaveChanges();
-
-        var apptForJob = new Appointment
-        {
-            CustomerId = activeCust.CustomerId,
-            ScheduledStart = DateTime.Today.AddHours(2),
-            RequestedServices = "Full Brake Overhaul",
-            Status = "Scheduled"
-        };
-        c.Appointments.Add(apptForJob);
-        c.SaveChanges();
-
-        var newJob = new JobOrder
-        {
-            CustomerId = activeCust.CustomerId,
-            VehicleDetails = "Toyota Corolla",
-            TotalEstimatedCost = 3500m,
-            Status = "In Queue",
-            EstimateId = "EST-APPT-001"
-        };
-        c.JobOrders.Add(newJob);
-        c.SaveChanges();
-
-        apptForJob.Status = "Checked In";
-        apptForJob.LinkedJobOrderId = newJob.JobOrderId;
-        c.SaveChanges();
-        Check(c.Appointments.Find(apptForJob.AppointmentId).Status == "Checked In", "Appointment: Checked In successfully");
-        Reject(() => { using var c2 = Create(); var a2 = c2.Appointments.Find(apptForJob.AppointmentId); a2.LinkedJobOrderId = 99999; c2.SaveChanges(); }, "Appointment: Cannot re-link checked in appointment to duplicate job");
     }
 
     // --- Job Order Cancellation Checks ---
@@ -423,73 +369,6 @@ try
         Check(validPartRefund.Amount == 1000m, "Optimization: Partial approved refund successfully recorded");
     }
 
-    // --- PLAN 2: Appointment Rescheduling & Cancellation ---
-    using (var c = Create())
-    {
-        var cust = c.Customers.First(cust => cust.IsActive);
-        var appt = new Appointment
-        {
-            CustomerId = cust.CustomerId,
-            ScheduledStart = DateTime.Today.AddDays(1).AddHours(10),
-            ScheduledEnd = DateTime.Today.AddDays(1).AddHours(11),
-            RequestedServices = "Brake inspection",
-            Status = "Scheduled"
-        };
-        c.Appointments.Add(appt);
-        c.SaveChanges();
-
-        // 1. Rescheduling updates date and writes to AppointmentHistory
-        DateTime newTime = DateTime.Today.AddDays(3).AddHours(14);
-        AppointmentService.Reschedule(c, appt.AppointmentId, newTime, "Customer requested afternoon slot", "service.advisor");
-        var reloadedAppt = c.Appointments.Find(appt.AppointmentId)!;
-        Check(reloadedAppt.ScheduledStart == newTime, "Plan 2: Appointment rescheduled date updated");
-        Check(c.AppointmentHistories.Any(h => h.AppointmentId == appt.AppointmentId && h.Action == "Rescheduled" && h.NewScheduledStart == newTime), "Plan 2: AppointmentHistory recorded for reschedule");
-
-        // Short reason rejected
-        Reject(() => AppointmentService.Reschedule(c, appt.AppointmentId, DateTime.Today.AddDays(4), "no", "service.advisor"), "Plan 2: Reschedule rejects short reason");
-
-        // 2. Cancellation updates status, records history and audit
-        AppointmentService.Cancel(c, appt.AppointmentId, "Customer requested cancellation", "Customer sold vehicle", "service.advisor");
-        var cancelledAppt = c.Appointments.Find(appt.AppointmentId)!;
-        Check(cancelledAppt.Status == "Cancelled" && cancelledAppt.CancellationReason.Contains("sold vehicle"), "Plan 2: Appointment cancelled with reason");
-        Check(c.AppointmentHistories.Any(h => h.AppointmentId == appt.AppointmentId && h.Action == "Cancelled"), "Plan 2: AppointmentHistory recorded for cancellation");
-
-        // Cancelled appointment cannot be rescheduled or cancelled again
-        Reject(() => AppointmentService.Reschedule(c, appt.AppointmentId, DateTime.Today.AddDays(5), "Try reschedule", "service.advisor"), "Plan 2: Cancelled appointment cannot be rescheduled");
-        Reject(() => AppointmentService.Cancel(c, appt.AppointmentId, "Customer requested cancellation", "Already cancelled", "service.advisor"), "Plan 2: Cancelled appointment cannot be re-cancelled");
-
-        // 3. Appointment with linked Job Order cannot be cancelled via AppointmentService (must use Job Order cancellation)
-        var existingJob = c.JobOrders.First();
-        var apptWithJob = new Appointment
-        {
-            CustomerId = cust.CustomerId,
-            ScheduledStart = DateTime.Today.AddDays(1).AddHours(8),
-            RequestedServices = "Diagnostic",
-            Status = "Scheduled",
-            LinkedJobOrderId = existingJob.JobOrderId
-        };
-        c.Appointments.Add(apptWithJob);
-        c.SaveChanges();
-
-        Reject(() => AppointmentService.Cancel(c, apptWithJob.AppointmentId, "Scheduling conflict", "Cancel directly", "service.advisor"), "Plan 2: Appointment with linked Job Order blocks direct cancellation");
-
-        // 4. No-show tracking
-        var apptNoShow = new Appointment
-        {
-            CustomerId = cust.CustomerId,
-            ScheduledStart = DateTime.Today.AddHours(-1),
-            RequestedServices = "Battery check",
-            Status = "Scheduled"
-        };
-        c.Appointments.Add(apptNoShow);
-        c.SaveChanges();
-
-        AppointmentService.MarkNoShow(c, apptNoShow.AppointmentId, "service.advisor");
-        var reloadedNoShow = c.Appointments.Find(apptNoShow.AppointmentId)!;
-        Check(reloadedNoShow.Status == "No Show", "Plan 2: Appointment marked No Show");
-        Check(c.AppointmentHistories.Any(h => h.AppointmentId == apptNoShow.AppointmentId && h.Action == "No Show"), "Plan 2: AppointmentHistory recorded for No Show");
-    }
-
     // --- PLAN 3: Contact Number Formatting & Validation ---
     {
         // 1. Normalization
@@ -548,6 +427,312 @@ try
 
     if (!args.Contains("--tenant-a-only"))
         await BusinessRules.Smoke.MultiCompanyIsolationTests.RunAsync(Check, Reject);
+
+    // --- Section 26: Job Order & Task Business Logic Improvements ---
+    Check(MechanicEligibilityService.IsRoleLabelName("Automotive Mechanic"), "Logic A: Role title flagged as non-personal mechanic display name");
+    Check(!MechanicEligibilityService.IsRoleLabelName("Alex Cruz"), "Logic A: Real employee name is valid non-role display name");
+
+    using (var c = Create())
+    {
+        var cust = c.Customers.First(x => x.IsActive);
+        var lead = c.Staff.First(s => s.Role == "Lead Mechanic" && s.IsActive);
+
+        // B1. Newly created In Queue job must NOT have a premature StartedAt timestamp
+        var queued = new JobOrder
+        {
+            CustomerId = cust.CustomerId,
+            VehicleDetails = "2024 Honda Civic (ABC-1234)",
+            EstimateId = "EST-QUEUE-1",
+            TotalEstimatedCost = 4000m,
+            Status = "In Queue",
+            StartedAt = default,
+            CreatedAt = DateTime.UtcNow
+        };
+        queued.Tasks.Add(new JobTask { ServiceId = "Oil and filter change", Status = "Pending" });
+        c.JobOrders.Add(queued);
+        c.SaveChanges();
+
+        var snapQueued = WorkshopReadinessService.EvaluateJobReadinessDetail(c, queued);
+        Check(!snapQueued.CanAdvanceStage && !snapQueued.StartWorkReadiness.IsPermitted, "Logic B: Queued job readiness correctly identifies missing start prerequisites");
+        Check(!snapQueued.HasTimestampAnomaly, "Logic B: Queued job without StartedAt has no timestamp anomaly");
+
+        // B2. Assign eligible mechanic and add deposit -> Start readiness becomes true
+        queued.AssignedMechanicUserId = lead.StaffId;
+        queued.AssignedMechanic = lead.DisplayName;
+        c.Payments.Add(new Payment { JobOrderId = queued.JobOrderId, AmountPaid = 2000m, PaymentMethod = "Cash", PaymentType = "Downpayment" });
+        c.SaveChanges();
+
+        var snapReady = WorkshopReadinessService.EvaluateJobReadinessDetail(c, queued);
+        Check(snapReady.StartWorkReadiness.IsPermitted && snapReady.CanAdvanceStage, "Logic B: Deposit + eligible mechanic + service task satisfies Start Work readiness");
+        Check(snapReady.CollectibleBalance == 2000m, "Logic D: Active balance reflects unpaid remainder");
+
+        // C. Cancelled job collectible balance is 0 (noncollectible)
+        var cancelledJob = new JobOrder
+        {
+            CustomerId = cust.CustomerId,
+            VehicleDetails = "2023 Toyota Vios (XYZ-9876)",
+            EstimateId = "EST-CANC-26",
+            TotalEstimatedCost = 2000m,
+            Status = "In Queue"
+        };
+        cancelledJob.Tasks.Add(new JobTask { ServiceId = "Diagnostic", Status = "Pending" });
+        c.JobOrders.Add(cancelledJob);
+        c.SaveChanges();
+
+        CancellationRefundService.DirectCancelUnpaidJob(c, cancelledJob.JobOrderId, "Customer withdrew", "Customer postponed service", "Advisor Test");
+        var snapCanc = WorkshopReadinessService.EvaluateJobReadinessDetail(c, c.JobOrders.Find(cancelledJob.JobOrderId)!);
+        Check(snapCanc.CollectibleBalance == 0m, "Logic D: Cancelled job collectible balance is zero");
+        var validateCancTask = MechanicEligibilityService.ValidateTaskExecution(c, c.JobOrders.Find(cancelledJob.JobOrderId)!, cancelledJob.Tasks[0], lead.StaffId, false);
+        Check(!validateCancTask.IsValid, "Logic C: Cancelled job blocks task execution");
+    }
+
+    // E. Fail-closed verification when TenantCrmDbContext has unreachable PlatformMaster
+    var disconnectedTenantOpts = new DbContextOptionsBuilder<TenantCrmDbContext>()
+        .UseSqlServer(@"Server=(localdb)\MSSQLLocalDB;Database=MissingRevCareDb_" + Guid.NewGuid().ToString("N") + ";Trusted_Connection=True;Connect Timeout=1;")
+        .Options;
+    using (var disconnectedTenant = new TenantCrmDbContext(disconnectedTenantOpts))
+    {
+        var probeJob = new JobOrder { JobOrderId = 999, Status = "In Queue", VehicleDetails = "Test Car" };
+        Environment.SetEnvironmentVariable("REVCARE_PLATFORM_MASTER", @"Server=(localdb)\MSSQLLocalDB;Database=MissingMasterDb_" + Guid.NewGuid().ToString("N") + ";Trusted_Connection=True;Connect Timeout=1;");
+        try
+        {
+            var res = MechanicEligibilityService.ValidateAssignment(disconnectedTenant, probeJob, "unknown.mech", [new JobTask { ServiceId = "Brake service" }]);
+            Check(!res.IsValid, "Logic E: ValidateAssignment fails closed instead of assuming AutomotiveMechanic role");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("REVCARE_PLATFORM_MASTER", null);
+        }
+    }
+
+    // F. Section 14 Scenarios A-M: Payment Isolation, Split Deposits, Void/Refund Deficiency & Cancelled Settlement
+    {
+        var custF = db.Customers.First(c => c.IsActive);
+        var mechF = db.Staff.Where(s => s.IsActive).AsEnumerable().First(s => MechanicEligibilityService.IsEligibleWorkshopRole(s.Role));
+
+        // Scenario A & B: ₱5,500 job with ₱0, sibling job receipt isolation, then ₱2,000 partial, then ₱750 split
+        var jobA = new JobOrder
+        {
+            CustomerId = custF.CustomerId,
+            VehicleDetails = "2024 Montero Sport (ABC-11306)",
+            EstimateId = "EST-011306",
+            TotalEstimatedCost = 5500m,
+            Status = "In Queue",
+            AssignedMechanicUserId = mechF.StaffId,
+            AssignedMechanic = mechF.DisplayName,
+            InquiryNotes = "[Terms v1.0 Accepted]"
+        };
+        jobA.Tasks.Add(new JobTask { ServiceId = JobServices.Offered[0], Status = "Pending", AgreedPrice = 5500m });
+        var siblingJob = new JobOrder
+        {
+            CustomerId = custF.CustomerId,
+            VehicleDetails = "2024 Montero Sport (SIB-07196)",
+            EstimateId = "EST-007196",
+            TotalEstimatedCost = 3500m,
+            Status = "In Queue"
+        };
+        siblingJob.Tasks.Add(new JobTask { ServiceId = JobServices.Offered[1], Status = "Pending", AgreedPrice = 3500m });
+        db.JobOrders.AddRange(jobA, siblingJob);
+        db.SaveChanges();
+
+        db.AuditEntries.Add(new AuditEntry
+        {
+            EntityType = "JobOrder",
+            Action = "TermsAcceptance",
+            Actor = "owner",
+            OccurredAtUtc = DateTime.UtcNow,
+            Changes = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                jobOrderId = jobA.JobOrderId,
+                version = "v1.0",
+                customerAcknowledged = true,
+                customerName = custF.FullName,
+                acceptanceMethod = "TestFixture"
+            })
+        });
+        db.SaveChanges();
+
+        // Receipt on sibling job for the same customer MUST NEVER satisfy deposit on jobA
+        db.Payments.Add(new Payment { JobOrderId = siblingJob.JobOrderId, AmountPaid = 1750m, PaymentMethod = "Cash", PaymentType = "Downpayment", PaymentPurpose = "Deposit" });
+        db.SaveChanges();
+
+        var settA0 = WorkshopReadinessService.EvaluateFinancialSettlement(db, jobA);
+        Check(settA0.NetPaid == 0m && settA0.RequiredDeposit == 2750m && settA0.RemainingDeposit == 2750m && !settA0.DepositSatisfied,
+            "Scenario A: Job with ₱0 paid keeps ₱2,750 remaining deposit despite sibling customer receipt");
+        Check(!WorkshopReadinessService.EvaluateStartWork(db, jobA, requireTermsAcceptance: true).IsPermitted,
+            "Scenario A: Start Work blocked when net paid on target JobOrderId is ₱0");
+        Check(!MechanicEligibilityService.ValidateTaskExecution(db, jobA, jobA.Tasks[0], mechF.StaffId, false).IsValid,
+            "Scenario K: Technician blocked from starting task while parent Job Order is In Queue");
+
+        // Scenario B: ₱2,000 partial payment leaves ₱750 remaining deposit
+        db.Payments.Add(new Payment { JobOrderId = jobA.JobOrderId, AmountPaid = 2000m, PaymentMethod = "Cash", PaymentType = "Downpayment", PaymentPurpose = "Deposit" });
+        db.SaveChanges();
+        var settA1 = WorkshopReadinessService.EvaluateFinancialSettlement(db, jobA);
+        Check(settA1.NetPaid == 2000m && settA1.RemainingDeposit == 750m && !settA1.DepositSatisfied,
+            "Scenario B: ₱2,000 partial downpayment leaves ₱750 remaining deposit");
+        Check(!WorkshopReadinessService.EvaluateStartWork(db, jobA, requireTermsAcceptance: true).IsPermitted,
+            "Scenario B: Start Work still blocked until full ₱2,750 deposit is reached");
+
+        // Scenario C & G: Split deposit + Unknown historical purpose
+        var paySplit = new Payment { JobOrderId = jobA.JobOrderId, AmountPaid = 750m, PaymentMethod = "GCash", PaymentType = "Downpayment", PaymentPurpose = "Unknown" };
+        db.Payments.Add(paySplit);
+        db.SaveChanges();
+        var settA2 = WorkshopReadinessService.EvaluateFinancialSettlement(db, jobA);
+        Check(settA2.NetPaid == 2750m && settA2.DepositSatisfied && settA2.UnknownPurposePaymentCount == 1,
+            "Scenario C/G: Split ₱2,000+₱750 meets ₱2,750 threshold while preserving Unknown purpose count");
+        Check(WorkshopReadinessService.EvaluateStartWork(db, jobA, requireTermsAcceptance: true).IsPermitted,
+            "Scenario C: Start Work permitted after cumulative split downpayment + terms + eligible mechanic");
+
+        // Scenario D & L: Voiding a receipt on an In Progress job drops NetPaid below 50% and flags DepositDeficiency
+        jobA.Status = "In Progress";
+        jobA.StartedAt = DateTime.UtcNow;
+        paySplit.IsVoided = true;
+        paySplit.VoidReason = "Entered incorrect amount";
+        db.SaveChanges();
+        var settAfterVoid = WorkshopReadinessService.EvaluateFinancialSettlement(db, jobA);
+        Check(settAfterVoid.NetPaid == 2000m && settAfterVoid.TotalVoided == 750m && settAfterVoid.HasDepositDeficiency,
+            "Scenario D/L: Voided receipt excluded from NetPaid and In Progress deposit deficiency flagged");
+
+        // Scenario I: RequireTermsAcceptance + Draft Estimate checks
+        var jobNoTerms = new JobOrder
+        {
+            CustomerId = custF.CustomerId,
+            VehicleDetails = "2024 Vios",
+            EstimateId = "EST-NOTERMS",
+            TotalEstimatedCost = 2000m,
+            Status = "In Queue",
+            AssignedMechanicUserId = mechF.StaffId,
+            AssignedMechanic = mechF.DisplayName
+        };
+        jobNoTerms.Tasks.Add(new JobTask { ServiceId = "Oil and filter change", Status = "Pending", AgreedPrice = 2000m });
+        db.JobOrders.Add(jobNoTerms);
+        db.SaveChanges();
+        db.Payments.Add(new Payment { JobOrderId = jobNoTerms.JobOrderId, AmountPaid = 1000m, PaymentMethod = "Cash", PaymentType = "Downpayment" });
+        db.SaveChanges();
+        Check(!WorkshopReadinessService.EvaluateStartWork(db, jobNoTerms, requireTermsAcceptance: true).IsPermitted,
+            "Scenario I: Start Work blocked without customer terms acceptance when required");
+
+        // Scenario M: Unresolved legacy cancelled job + Cancelled job with IncurredCharges > Paid
+        var legCancJob = new JobOrder
+        {
+            CustomerId = custF.CustomerId,
+            VehicleDetails = "Legacy Cancelled Unit",
+            EstimateId = "EST-LEGCANC",
+            TotalEstimatedCost = 3000m,
+            Status = "In Queue"
+        };
+        legCancJob.Tasks.Add(new JobTask { ServiceId = JobServices.Offered[0], Status = "Pending" });
+        db.JobOrders.Add(legCancJob);
+        db.SaveChanges();
+        db.Payments.Add(new Payment { JobOrderId = legCancJob.JobOrderId, AmountPaid = 1000m, PaymentMethod = "Cash", PaymentType = "Downpayment", PaymentPurpose = "Deposit" });
+        db.SaveChanges();
+        db.Database.ExecuteSqlInterpolated($"UPDATE JobOrders SET Status = 'Cancelled', CancellationReason = 'Legacy cancelled without settlement record' WHERE JobOrderId = {legCancJob.JobOrderId}");
+        db.Entry(legCancJob).Reload();
+        var legCancSett = WorkshopReadinessService.EvaluateFinancialSettlement(db, legCancJob);
+        Check(legCancSett.CollectibleBalance == null && legCancSett.HasUnresolvedCancellation && legCancSett.SettlementStatus == "Cancelled — Unresolved Settlement",
+            "Scenario M: Legacy cancelled job retaining unrefunded collections without settlement record does not hardcode 0m");
+
+        var incCancJob = new JobOrder
+        {
+            CustomerId = custF.CustomerId,
+            VehicleDetails = "Incurred Charges Unit",
+            EstimateId = "EST-INCCANC",
+            TotalEstimatedCost = 3000m,
+            Status = "In Queue"
+        };
+        incCancJob.Tasks.Add(new JobTask { ServiceId = JobServices.Offered[1], Status = "Pending" });
+        db.JobOrders.Add(incCancJob);
+        db.SaveChanges();
+        db.Payments.Add(new Payment { JobOrderId = incCancJob.JobOrderId, AmountPaid = 500m, PaymentMethod = "Cash", PaymentType = "Downpayment", PaymentPurpose = "Deposit" });
+        db.JobCancellationRequests.Add(new JobCancellationRequest
+        {
+            JobOrderId = incCancJob.JobOrderId,
+            Status = "Completed",
+            ReasonCategory = "Customer Request",
+            ReasonExplanation = "Diagnostic fee incurred",
+            RequestedBy = "Advisor",
+            TotalPaidAtRequest = 500m,
+            ProposedRefund = 0m,
+            ApprovedRefund = 0m,
+            IncurredCharges = 1200m
+        });
+        db.SaveChanges();
+        db.Database.ExecuteSqlInterpolated($"UPDATE JobOrders SET Status = 'Cancelled', CancellationReason = 'Cancelled with incurred diagnostic fee' WHERE JobOrderId = {incCancJob.JobOrderId}");
+        db.Entry(incCancJob).Reload();
+        var incCancSett = WorkshopReadinessService.EvaluateFinancialSettlement(db, incCancJob);
+        Check(incCancSett.CollectibleBalance == 700m,
+            "Scenario M: Cancelled job with ₱1,200 incurred charges minus ₱500 paid yields ₱700 collectible balance");
+
+        var zeroPaidCanc = new JobOrder
+        {
+            CustomerId = custF.CustomerId,
+            VehicleDetails = "Unpaid Cancelled Unit",
+            EstimateId = "EST-ZEROCANC",
+            TotalEstimatedCost = 5500m,
+            Status = "In Queue"
+        };
+        zeroPaidCanc.Tasks.Add(new JobTask { ServiceId = JobServices.Offered[0], Status = "Pending" });
+        db.JobOrders.Add(zeroPaidCanc);
+        db.SaveChanges();
+        db.JobCancellationRequests.Add(new JobCancellationRequest
+        {
+            JobOrderId = zeroPaidCanc.JobOrderId,
+            Status = "Completed",
+            ReasonCategory = "Customer Request",
+            ReasonExplanation = "Cancelled before payment",
+            RequestedBy = "Advisor",
+            TotalPaidAtRequest = 0m,
+            ProposedRefund = 0m,
+            ApprovedRefund = 0m,
+            IncurredCharges = 0m
+        });
+        db.SaveChanges();
+        db.Database.ExecuteSqlInterpolated($"UPDATE JobOrders SET Status = 'Cancelled', CancellationReason = 'Cancelled unpaid' WHERE JobOrderId = {zeroPaidCanc.JobOrderId}");
+        db.Entry(zeroPaidCanc).Reload();
+        var zeroSett = WorkshopReadinessService.EvaluateFinancialSettlement(db, zeroPaidCanc);
+        Check(zeroSett.CollectibleBalance == 0m && zeroSett.SettlementStatus.Contains("Cancelled", StringComparison.OrdinalIgnoreCase),
+            "Scenario N: Cancelled job with ₱5,500 est and ₱0 paid resolves noncollectible ₱0 balance");
+
+        var settledPartialRefund = new JobOrder
+        {
+            CustomerId = custF.CustomerId,
+            VehicleDetails = "Retained Fee Cancelled Unit",
+            EstimateId = "EST-RET750",
+            TotalEstimatedCost = 4000m,
+            Status = "In Queue"
+        };
+        settledPartialRefund.Tasks.Add(new JobTask { ServiceId = JobServices.Offered[0], Status = "Pending" });
+        db.JobOrders.Add(settledPartialRefund);
+        db.SaveChanges();
+        db.Payments.Add(new Payment { JobOrderId = settledPartialRefund.JobOrderId, AmountPaid = 2000m, PaymentMethod = "Cash", PaymentType = "Downpayment", PaymentPurpose = "Deposit" });
+        db.JobCancellationRequests.Add(new JobCancellationRequest
+        {
+            JobOrderId = settledPartialRefund.JobOrderId,
+            Status = "Completed",
+            ReasonCategory = "Customer Request",
+            ReasonExplanation = "Retained inspection fee",
+            RequestedBy = "Advisor",
+            TotalPaidAtRequest = 2000m,
+            ProposedRefund = 1000m,
+            ApprovedRefund = 1000m,
+            IncurredCharges = 750m
+        });
+        db.Refunds.Add(new Refund
+        {
+            JobOrderId = settledPartialRefund.JobOrderId,
+            Amount = 1000m,
+            RefundMethod = "Cash",
+            RecipientName = custF.FullName,
+            Reason = "Agreed cancellation refund",
+            AuthorizedBy = "Owner"
+        });
+        db.SaveChanges();
+        db.Database.ExecuteSqlInterpolated($"UPDATE JobOrders SET Status = 'Cancelled', CancellationReason = 'Retained fee settlement' WHERE JobOrderId = {settledPartialRefund.JobOrderId}");
+        db.Entry(settledPartialRefund).Reload();
+        var partialSett = WorkshopReadinessService.EvaluateFinancialSettlement(db, settledPartialRefund);
+        Check(partialSett.TotalRefunded == 1000m && partialSett.NetPaid == 1000m && partialSett.CollectibleBalance == 0m,
+            "Scenario O: Cancelled job with ₱2,000 paid, ₱1,000 refunded, ₱750 incurred yields ₱1,000 net paid and ₱0 collectible balance");
+    }
 
     Check(!db.Database.HasPendingModelChanges(), "Migration matches model");
     Console.WriteLine("All business-rule checks passed.");

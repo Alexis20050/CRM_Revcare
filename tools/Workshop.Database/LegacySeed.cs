@@ -11,6 +11,9 @@ internal static class LegacySeed
 
     public static async Task RunAsync(bool apply)
     {
+        if (apply)
+            throw new InvalidOperationException("Operational legacy seeding is retired and disabled to preserve existing records and workflow safeguards.");
+
         var localOptions = new DbContextOptionsBuilder<MasterCrmDbContext>().UseSqlServer(
             @"Server=(localdb)\MSSQLLocalDB;Database=DB_MasterCrm;Trusted_Connection=True;TrustServerCertificate=True",
             sql => sql.EnableRetryOnFailure()).Options;
@@ -125,7 +128,6 @@ internal static class LegacySeed
                 : services[i % 5] + " completed. Operation checked and final inspection passed.";
         }
         db.SaveChanges();
-        db.FinalInspectionConfirmed = true;
         for (int i = 0; i < 200; i++) if (i % 4 >= 2) jobs[i].Status = "Completed";
         db.SaveChanges();
         for (int i = 0; i < 200; i++) if (i % 4 == 3) jobs[i].Status = "Released";

@@ -235,32 +235,6 @@ public static class MultiCompanyIsolationTests
             check(savedEstB != null && savedEstB.Lines.Count == 2, "Phase 2: Tenant B supports 3NF Estimates and EstimateLines");
             check(savedEstB?.Lines.Sum(l => l.LineTotal) == 4500m, "Phase 2: Tenant B estimate lines total verified");
 
-            // Verify Appointment and AppointmentHistory in Company B
-            var apptB = new Appointment
-            {
-                CustomerId = custB.CustomerId,
-                VehicleId = vehB.VehicleId,
-                ScheduledStart = DateTime.UtcNow.AddDays(1),
-                Status = "Scheduled",
-                RequestedServices = "Synthetic Oil Change",
-                Notes = "First service for new vehicle"
-            };
-            dbB.Appointments.Add(apptB);
-            await dbB.SaveChangesAsync();
-
-            var apptHistB = new AppointmentHistory
-            {
-                AppointmentId = apptB.AppointmentId,
-                Action = "Scheduled",
-                Reason = "Online customer booking",
-                Actor = "System Booking Service"
-            };
-            dbB.AppointmentHistories.Add(apptHistB);
-            await dbB.SaveChangesAsync();
-
-            var savedApptB = await dbB.Appointments.Include(a => a.Vehicle).FirstOrDefaultAsync(a => a.AppointmentId == apptB.AppointmentId);
-            check(savedApptB != null && savedApptB.Vehicle?.Make == "Honda", "Phase 2: Tenant B supports Appointments linked to 3NF Vehicles");
-
             // Verify Cancellation Requests and Refunds in Company B
             var cancelReqB = new JobCancellationRequest
             {

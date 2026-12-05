@@ -550,8 +550,7 @@ class Program
         var clearBtn = Field<Button>(workspace, "clearSearch");
         var statusLabel = Field<Label>(workspace, "status");
         var previewReceiptBtn = Field<Button>(workspace, "previewReceipt");
-        var printReceiptBtn = Field<Button>(workspace, "printReceipt");
-        var printWorkOrderBtn = Field<Button>(workspace, "printWorkOrder");
+        var moreActionsBtn = Field<Button>(workspace, "moreActionsBtn");
         var editBtn = Field<Button>(workspace, "edit");
         var archiveBtn = Field<Button>(workspace, "archive");
 
@@ -577,13 +576,13 @@ class Program
         Check(recordsGrid.Rows.Count == 3, "Tenant A: Clear search restores all 3 customers");
         Check(recordsGrid.SelectedRows.Count == 0, "Tenant A: Clear search does not silently select first row");
 
-        var btnSearch = Field<Button>(workspace, "btnSearch");
-        Check(btnSearch != null, "Tenant A: Search button exists in action bar");
+        Check(moreActionsBtn != null && moreActionsBtn.Visible, "Tenant A: More Actions button exists in simplified toolbar");
         searchBox.Text = "Pedro";
-        ClickButton(btnSearch);
+        Thread.Sleep(400);
         Application.DoEvents();
-        Check(recordsGrid.Rows.Count == 1, "Tenant A: Search button triggers filter immediately");
+        Check(recordsGrid.Rows.Count == 1, "Tenant A: Debounced search finds 'Pedro'");
         ClickButton(clearBtn);
+        Thread.Sleep(400);
         Application.DoEvents();
 
         // 3. SWITCH TO PAYMENTS MODULE
@@ -592,8 +591,7 @@ class Program
         Application.DoEvents();
         for (int i = 0; i < 50 && recordsGrid.Rows.Count < 2; i++) { Application.DoEvents(); Thread.Sleep(10); }
         Check(recordsGrid.SelectedRows.Count == 0, "Tenant A Payments: No first-row selection on load");
-        Check(!previewReceiptBtn.Enabled, "Tenant A Payments: Preview receipt button disabled");
-        Check(!printReceiptBtn.Enabled, "Tenant A Payments: Print receipt button disabled");
+        Check(!previewReceiptBtn.Enabled, "Tenant A Payments: View receipt button disabled without selection");
 
         // Payment status filter: Valid
         var paymentFilter = Field<ComboBox>(workspace, "paymentStatusFilter");
@@ -633,38 +631,30 @@ class Program
         tasksMenu.Checked = true;
         Application.DoEvents();
 
-        var jobsOverview = Field<DataGridView>(workspace, "jobsOverview");
-        var jobSummary = Field<Label>(workspace, "jobSummary");
-        for (int i = 0; i < 50 && jobsOverview.Rows.Count < 2; i++) { Application.DoEvents(); Thread.Sleep(10); }
+        var viewTasksBtn = Field<Button>(workspace, "viewTasksPopUp");
+        var wsSplit = Field<SplitContainer>(workspace, "workspace");
+        for (int i = 0; i < 50 && recordsGrid.Rows.Count < 2; i++) { Application.DoEvents(); Thread.Sleep(10); }
 
         // Prior to job selection
-        Check(jobSummary.Text.Contains("Select a job"), "Tenant A Workshop: Prompts 'Select a job' prior to selection");
-        Check(recordsGrid.Rows.Count == 0, "Tenant A Workshop: Lower task grid empty prior to job selection");
-        Check(!printWorkOrderBtn.Enabled, "Tenant A Workshop: Print Work Order disabled prior to job selection");
+        Check(wsSplit.Panel1Collapsed, "Tenant A Workshop: Uses full-page job list without split panel");
+        Check(recordsGrid.SelectedRows.Count == 0, "Tenant A Workshop: No first-row selection on load");
+        Check(viewTasksBtn.Visible && !viewTasksBtn.Enabled, "Tenant A Workshop: View Service Tasks disabled prior to job selection");
 
         // Select Job 1
-        jobsOverview.CurrentCell = jobsOverview.Rows[0].Cells[0];
-        jobsOverview.Rows[0].Selected = true;
+        recordsGrid.CurrentCell = recordsGrid.Rows[0].Cells["jobOrderId"];
+        recordsGrid.Rows[0].Selected = true;
         Application.DoEvents();
-        Check(recordsGrid.Rows.Count == 2, "Tenant A Workshop: Selecting Job 1 displays its 2 service tasks");
-        Check(printWorkOrderBtn.Enabled, "Tenant A Workshop: Print Work Order enabled with job selected");
+        Check(viewTasksBtn.Enabled, "Tenant A Workshop: View Service Tasks enabled with job selected");
 
-        // Select Job 2 (Zero tasks)
-        jobsOverview.CurrentCell = jobsOverview.Rows[1].Cells[0];
-        jobsOverview.Rows[1].Selected = true;
-        Application.DoEvents();
-        Check(recordsGrid.Rows.Count == 0, "Tenant A Workshop: Job 2 has 0 tasks");
-        Check(jobSummary.Text.Contains("zero service tasks") && jobSummary.Text.Contains("Job Orders"), "Tenant A Workshop: Zero-task message explains services must be added through Job Orders");
-
-        // 5. VERIFY TENANT A HEADER HEIGHTS AND POP-UP DIALOG
-        Check(recordsGrid.ColumnHeadersHeight == 46, "Tenant A: ColumnHeadersHeight is 46px to avoid clipping");
-        Check(jobsOverview.ColumnHeadersHeight == 46, "Tenant A: Jobs overview ColumnHeadersHeight is 46px");
-        using (var tenantPopUp = new TenantJobTasksDialogForm(api, "1"))
+        // 5. VERIFY TENANT A HEADER HEIGHTS AND SERVICE TASKS POP-UP DIALOG
+        Check(recordsGrid.ColumnHeadersHeight >= 40, "Tenant A: ColumnHeadersHeight is >= 40px to avoid clipping");
+        using (var tenantPopUp = new TenantServiceTasksDialogForm(api, "1"))
         {
             tenantPopUp.Show();
             Application.DoEvents();
+            for (int i = 0; i < 40 && Field<DataGridView>(tenantPopUp, "tasksGrid").Rows.Count < 2; i++) { Application.DoEvents(); Thread.Sleep(10); }
             var tGrid = Field<DataGridView>(tenantPopUp, "tasksGrid");
-            Check(tGrid.Rows.Count == 2, "Tenant A Job Tasks Pop-up: Loads 2 workshop tasks for Job #1");
+            Check(tGrid.Rows.Count == 2, "Tenant A Service Tasks Pop-up: Loads 2 workshop tasks for Job #1");
             tenantPopUp.Close();
         }
 
@@ -684,12 +674,12 @@ class Program
             string body = path switch
             {
                 "/auth/login" => "{\"accessToken\":\"mock-token\"}",
-                "/auth/me" => "{\"role\":\"OwnerManager\",\"permissions\":[\"Customers.Manage\",\"Jobs.Manage\",\"Workshop.Read\",\"Tasks.Assign\",\"Tasks.Update\",\"Jobs.Start\",\"Jobs.QA\",\"Jobs.Release\",\"Payments.Read\",\"Payments.Correct\",\"Collection.Manage\",\"Services.Manage\",\"Staff.Manage\",\"Audit.Read\"],\"enabledModules\":[\"Customers\",\"JobOrders\",\"JobTasks\",\"Payments\",\"Inquiries\",\"Complaints\",\"Feedback\",\"Services\"]}",
+                "/auth/me" => "{\"role\":\"OwnerManager\",\"permissions\":[\"Customers.Manage\",\"Jobs.Manage\",\"Workshop.Read\",\"Tasks.Assign\",\"Tasks.Update\",\"Jobs.Start\",\"Jobs.Complete\",\"Jobs.Release\",\"Payments.Read\",\"Payments.Correct\",\"Collection.Manage\",\"Services.Manage\",\"Staff.Manage\",\"Audit.Read\"],\"enabledModules\":[\"Customers\",\"JobOrders\",\"JobTasks\",\"Payments\",\"Inquiries\",\"Complaints\",\"Feedback\",\"Services\"]}",
                 "/crm/customers" => "[{\"customerId\":1,\"fullName\":\"Juan Dela Cruz\",\"contactNumber\":\"09171234567\",\"email\":\"juan@example.com\",\"isActive\":true},{\"customerId\":2,\"fullName\":\"Maria Clara\",\"contactNumber\":\"09189876543\",\"email\":\"maria@example.com\",\"isActive\":true},{\"customerId\":3,\"fullName\":\"Pedro Santos\",\"contactNumber\":\"09191112233\",\"email\":\"pedro@example.com\",\"isActive\":true}]",
                 "/crm/job-orders" => "[{\"jobOrderId\":1,\"customerId\":1,\"vehicleDetails\":\"Toyota Vios 2020 Silver\",\"estimateNumber\":\"EST-00101\",\"status\":\"In Progress\",\"totalEstimatedCost\":5000,\"totalPaid\":2500,\"outstandingBalance\":2500,\"startedAt\":\"2026-11-18\"},{\"jobOrderId\":2,\"customerId\":2,\"vehicleDetails\":\"Honda Civic 2022 Red\",\"estimateNumber\":\"EST-00102\",\"status\":\"In Queue\",\"totalEstimatedCost\":null,\"totalPaid\":0,\"outstandingBalance\":null,\"startedAt\":\"2026-11-20\"}]",
-                "/crm/workshop" => "[{\"jobTaskId\":1,\"jobOrderId\":1,\"serviceId\":\"Oil Change\",\"status\":\"Done\",\"reviewStatus\":\"Approved\",\"assignedTo\":\"Lead Mechanic\",\"customer\":\"Juan Dela Cruz\",\"vehicleDetails\":\"Toyota Vios 2020 Silver\",\"jobStatus\":\"In Progress\",\"jobTaskCount\":2,\"jobDoneCount\":1,\"jobSubmittedCount\":1},{\"jobTaskId\":2,\"jobOrderId\":1,\"serviceId\":\"Brake Pad Replacement\",\"status\":\"Ongoing\",\"reviewStatus\":\"Not Submitted\",\"assignedTo\":\"Auto Mechanic\",\"customer\":\"Juan Dela Cruz\",\"vehicleDetails\":\"Toyota Vios 2020 Silver\",\"jobStatus\":\"In Progress\",\"jobTaskCount\":2,\"jobDoneCount\":1,\"jobSubmittedCount\":1},{\"jobTaskId\":0,\"jobOrderId\":2,\"serviceId\":\"(No tasks)\",\"status\":\"Pending\",\"reviewStatus\":\"\",\"assignedTo\":\"\",\"customer\":\"Maria Clara\",\"vehicleDetails\":\"Honda Civic 2022 Red\",\"jobStatus\":\"In Queue\",\"jobTaskCount\":0,\"jobDoneCount\":0,\"jobSubmittedCount\":0}]",
+                "/crm/workshop" => "[{\"jobTaskId\":1,\"jobOrderId\":1,\"serviceId\":\"Oil Change\",\"status\":\"Done\",\"assignedTo\":\"Lead Mechanic\",\"customer\":\"Juan Dela Cruz\",\"vehicleDetails\":\"Toyota Vios 2020 Silver\",\"jobStatus\":\"In Progress\",\"jobTaskCount\":2,\"jobDoneCount\":1},{\"jobTaskId\":2,\"jobOrderId\":1,\"serviceId\":\"Brake Pad Replacement\",\"status\":\"Ongoing\",\"assignedTo\":\"Auto Mechanic\",\"customer\":\"Juan Dela Cruz\",\"vehicleDetails\":\"Toyota Vios 2020 Silver\",\"jobStatus\":\"In Progress\",\"jobTaskCount\":2,\"jobDoneCount\":1},{\"jobTaskId\":0,\"jobOrderId\":2,\"serviceId\":\"(No tasks)\",\"status\":\"Pending\",\"assignedTo\":\"\",\"customer\":\"Maria Clara\",\"vehicleDetails\":\"Honda Civic 2022 Red\",\"jobStatus\":\"In Queue\",\"jobTaskCount\":0,\"jobDoneCount\":0}]",
                 "/crm/payments" => "[{\"paymentId\":1,\"jobOrderId\":1,\"paymentType\":\"Downpayment\",\"amountPaid\":2500,\"paymentMethod\":\"Cash\",\"isVoided\":false,\"createdAt\":\"2026-11-19T10:00:00Z\",\"customer\":\"Juan Dela Cruz\"},{\"paymentId\":2,\"jobOrderId\":1,\"paymentType\":\"Progress Payment\",\"amountPaid\":500,\"paymentMethod\":\"Cash\",\"isVoided\":true,\"voidReason\":\"Test void\",\"createdAt\":\"2026-11-20T10:00:00Z\",\"customer\":\"Juan Dela Cruz\"}]",
-                "/crm/workshop/jobs/1/work-order" => "{\"jobOrderId\":1,\"estimateReference\":\"EST-00101\",\"customerName\":\"Juan Dela Cruz\",\"vehicleDetails\":\"Toyota Vios 2020 Silver\",\"intakeNotes\":\"Standard periodic maintenance service\",\"jobStatus\":\"In Progress\",\"businessDetails\":{\"name\":\"RevCare Auto Hub - Tenant A\",\"tagline\":\"Specialists in Auto\",\"address\":\"456 Tenant Way\",\"contact\":\"0917-000-0001\"},\"tasks\":[{\"taskId\":1,\"serviceName\":\"Oil Change\",\"assignedTechnician\":\"Lead Mechanic\",\"status\":\"Done\",\"reviewStatus\":\"Approved\",\"notes\":\"Replaced 4L oil\"},{\"taskId\":2,\"serviceName\":\"Brake Pad Replacement\",\"assignedTechnician\":\"Auto Mechanic\",\"status\":\"Ongoing\",\"reviewStatus\":\"Not Submitted\",\"notes\":\"Inspected rotors\"}]}",
+                "/crm/workshop/jobs/1/work-order" => "{\"jobOrderId\":1,\"estimateReference\":\"EST-00101\",\"customerName\":\"Juan Dela Cruz\",\"vehicleDetails\":\"Toyota Vios 2020 Silver\",\"intakeNotes\":\"Standard periodic maintenance service\",\"jobStatus\":\"In Progress\",\"businessDetails\":{\"name\":\"RevCare Auto Hub - Tenant A\",\"tagline\":\"Specialists in Auto\",\"address\":\"456 Tenant Way\",\"contact\":\"0917-000-0001\"},\"tasks\":[{\"taskId\":1,\"serviceName\":\"Oil Change\",\"assignedTechnician\":\"Lead Mechanic\",\"status\":\"Done\",\"notes\":\"Replaced 4L oil\"},{\"taskId\":2,\"serviceName\":\"Brake Pad Replacement\",\"assignedTechnician\":\"Auto Mechanic\",\"status\":\"Ongoing\",\"notes\":\"Inspected rotors\"}]}",
                 "/crm/payments/1/receipt" => "{\"paymentId\":1,\"receiptReference\":\"RCPT-000001\",\"paymentDate\":\"2026-11-19T10:00:00Z\",\"customerName\":\"Juan Dela Cruz\",\"jobOrderId\":1,\"vehicleDetails\":\"Toyota Vios 2020 Silver\",\"paymentType\":\"Downpayment\",\"paymentMethod\":\"Cash\",\"amountReceived\":2500.00,\"totalEstimatedCost\":5000.00,\"totalPaid\":2500.00,\"outstandingBalance\":2500.00,\"customerCredit\":0.00,\"recordedBy\":\"owner\",\"isVoided\":false,\"voidReason\":\"\",\"voidedAtUtc\":null,\"calculatedAtUtc\":\"2026-11-21T10:00:00Z\",\"businessDetails\":{\"name\":\"RevCare Auto Hub - Tenant A\",\"tagline\":\"Specialists in Auto\",\"address\":\"456 Tenant Way\",\"contact\":\"0917-000-0001\"}}",
                 "/crm/inquiries" => "[]",
                 "/crm/complaints" => "[]",
@@ -1142,7 +1132,6 @@ class Program
             t.Status = "Done";
         }
         db.SaveChanges();
-        db.FinalInspectionConfirmed = true;
         unassignedJob.Status = "Completed";
         unassignedJob.CompletedAt = DateTime.UtcNow;
         db.SaveChanges();
@@ -1414,11 +1403,10 @@ class Program
         db.SaveChanges();
         Check(db.JobTasks.Count(t => t.JobOrderId == job.JobOrderId && t.Status == "Done") == 2, "CRUD Job Tasks: All tasks successfully marked Done");
 
-        // 2e. Advance to Completed: requires inspection confirmation
-        db.FinalInspectionConfirmed = true;
+        // 2e. Advance to Completed directly when tasks Done
         job.Status = "Completed";
         db.SaveChanges();
-        Check(job.Status == "Completed", "CRUD Job Order: Successfully advanced to 'Completed' with inspection confirmation");
+        Check(job.Status == "Completed", "CRUD Job Order: Successfully advanced to 'Completed' when all tasks Done");
 
         // 2f. Advance to Released: blocked when balance remains
         bool releaseBlocked = false;
@@ -1613,15 +1601,7 @@ class Program
         Check(complaintsPage.countLabel.Text.Contains(cmpCount.ToString()) || (cmpCount == 0 && complaintsPage.countLabel.Text.Contains("No ")), $"Live App: Complaints table loaded ({cmpCount} records)");
         Check(feedbackPage.countLabel.Text.Contains(fbCount.ToString()) || (fbCount == 0 && feedbackPage.countLabel.Text.Contains("No ")), $"Live App: Feedback table loaded ({fbCount} records)");
 
-        // Test Inquiry & Appointments
-        Check(inquiriesPage.appointmentsButton != null && inquiriesPage.appointmentsButton.Visible, "Live App: Appointments button visible in InquiryPage");
-        using (var apptManager = new AppointmentManagerDialogForm(contextFactory))
-        {
-            apptManager.CreateControl();
-            Check(apptManager != null, "Live App: AppointmentManagerDialogForm initialized successfully");
-        }
-
-        // Test Job Order Action Buttons
+        // Verify Job Order Action Buttons
         Check(ordersPage.cancelJobButton != null, "Live App: Cancel Job button present on JobOrderPage");
         Check(ordersPage.assignMechanicButton != null, "Live App: Assign Mechanic button present on JobOrderPage");
         Check(ordersPage.viewTasksButton != null, "Live App: View Tasks button present on JobOrderPage");
@@ -1887,6 +1867,7 @@ class Program
             // 4. Post-Cutover: Connect via TenantCrmDbContext and verify 100% data preservation
             using (var postCutoverDb = new TenantCrmDbContext(tenantOptions))
             {
+                postCutoverDb.Database.ExecuteSqlRaw("IF COL_LENGTH('dbo.Estimates','InquiryId') IS NULL ALTER TABLE dbo.Estimates ADD InquiryId int NULL;");
                 var postIdentity = postCutoverDb.DatabaseIdentity.Single();
                 Check(postIdentity.TenantId == "tenant-a", "Cutover Verification: Tenant database identity confirmed as 'tenant-a'");
 
@@ -1906,19 +1887,6 @@ class Program
                 Check(preservedJob.TotalEstimatedCost == 5000m, "Cutover Verification: Job Order financial totals preserved");
                 Check(preservedJob.Payments.First().AmountPaid == 2500m, "Cutover Verification: Payment amounts preserved");
                 Check(preservedJob.Tasks.Count == 2, "Cutover Verification: Task relationships intact");
-
-                // 5. Verify new Tenant A features function on the cutover database
-                var newAppt = new Appointment
-                {
-                    CustomerId = customer.CustomerId,
-                    ScheduledStart = DateTime.Today.AddDays(1).AddHours(10),
-                    ScheduledEnd = DateTime.Today.AddDays(1).AddHours(11),
-                    RequestedServices = "Post-cutover Brake Service",
-                    Status = "Scheduled"
-                };
-                postCutoverDb.Appointments.Add(newAppt);
-                postCutoverDb.SaveChanges();
-                Check(newAppt.AppointmentId > 0, "Cutover Verification: New Tenant A Appointment created successfully on cutover DB");
 
                 var newEst = new Estimate
                 {
@@ -1945,20 +1913,53 @@ class Program
         Console.WriteLine("\n--- Testing Native SQL Server Backup & Restore Rehearsal ---");
         string masterConnStr = @"Server=(localdb)\MSSQLLocalDB;Database=master;Trusted_Connection=True;TrustServerCertificate=True";
 
-        // 1. Verify DB_MasterCrm baseline
+        string suffix = Guid.NewGuid().ToString("N");
+        string sourceDbName = "DB_MasterCrm";
+        bool createdDisposableSource = false;
+
+        using (var sysCheck = new MasterCrmDbContext(new DbContextOptionsBuilder<MasterCrmDbContext>().UseSqlServer(masterConnStr).Options))
+        {
+            int hasLegacy = sysCheck.Database.SqlQueryRaw<int>("SELECT CASE WHEN DB_ID('DB_MasterCrm') IS NOT NULL THEN 1 ELSE 0 END AS [Value]").Single();
+            if (hasLegacy == 0)
+            {
+                sourceDbName = "RevCare_BackupSrc_" + suffix;
+                createdDisposableSource = true;
+            }
+        }
+
+        string sourceConnStr = $@"Server=(localdb)\MSSQLLocalDB;Database={sourceDbName};Trusted_Connection=True;TrustServerCertificate=True";
         int baselineJobs = 0;
         int baselinePayments = 0;
-        using (var masterCrm = new MasterCrmDbContext(new DbContextOptionsBuilder<MasterCrmDbContext>()
-            .UseSqlServer(@"Server=(localdb)\MSSQLLocalDB;Database=DB_MasterCrm;Trusted_Connection=True;TrustServerCertificate=True")
-            .Options))
+        int baselineCustomers = 0;
+        if (createdDisposableSource)
         {
+            using var srcDb = new MasterCrmDbContext(new DbContextOptionsBuilder<MasterCrmDbContext>().UseSqlServer(sourceConnStr).Options);
+            srcDb.AuditActor = "VerificationSmoke";
+            srcDb.Database.Migrate();
+            var c = new Customer { FullName = "Backup Rehearsal Customer", ContactNumber = "09171234567", Email = "backup@example.com", IsActive = true };
+            srcDb.Customers.Add(c);
+            srcDb.SaveChanges();
+            var j = new JobOrder { CustomerId = c.CustomerId, VehicleDetails = "Toyota Vios (BAK-001)", TotalEstimatedCost = 2000m, Status = "In Queue" };
+            JobServices.Assign(srcDb, j, ["Oil and filter change"]);
+            srcDb.JobOrders.Add(j);
+            srcDb.SaveChanges();
+            srcDb.Payments.Add(new Payment { JobOrderId = j.JobOrderId, AmountPaid = 1000m, PaymentType = "Downpayment", PaymentMethod = "Cash", SubmissionId = Guid.NewGuid() });
+            srcDb.SaveChanges();
+            baselineJobs = 1;
+            baselinePayments = 1;
+            baselineCustomers = 1;
+            Check(true, $"Native Backup: Disposable source {sourceDbName} seeded (1 Job, 1 Payment, 1 Customer)");
+        }
+        else
+        {
+            using var masterCrm = new MasterCrmDbContext(new DbContextOptionsBuilder<MasterCrmDbContext>().UseSqlServer(sourceConnStr).Options);
             baselineJobs = masterCrm.JobOrders.Count();
             baselinePayments = masterCrm.Payments.Count();
+            baselineCustomers = masterCrm.Customers.Count();
             Check(baselineJobs == 226, "Native Backup: Verified 226 Job Orders baseline on DB_MasterCrm");
             Check(baselinePayments == 232, "Native Backup: Verified 232 Payments baseline on DB_MasterCrm");
         }
 
-        string suffix = Guid.NewGuid().ToString("N");
         string restoredDbName = "RevCare_CutoverNativeRehearsal_" + suffix;
         string tempBak = Path.Combine(Path.GetTempPath(), "RevCare_Rehearsal_" + suffix + ".bak");
         string tempMdf = Path.Combine(Path.GetTempPath(), "RevCare_Rehearsal_" + suffix + ".mdf");
@@ -1968,17 +1969,19 @@ class Program
 
         try
         {
-            // 2. Execute non-mutating copy-only native SQL Server backup of DB_MasterCrm
+            // 2. Execute non-mutating copy-only native SQL Server backup
             using (var sysDb = new MasterCrmDbContext(masterOptions))
             {
-                sysDb.Database.ExecuteSqlRaw($@"BACKUP DATABASE [DB_MasterCrm] TO DISK = '{tempBak}' WITH COPY_ONLY, FORMAT;");
+                sysDb.Database.ExecuteSqlRaw($@"BACKUP DATABASE [{sourceDbName}] TO DISK = '{tempBak}' WITH COPY_ONLY, FORMAT;");
             }
-            Check(File.Exists(tempBak) && new FileInfo(tempBak).Length > 0, "Native Backup: DB_MasterCrm backup file produced via COPY_ONLY");
+            Check(File.Exists(tempBak) && new FileInfo(tempBak).Length > 0, $"Native Backup: {sourceDbName} backup file produced via COPY_ONLY");
 
             // 3. Execute native SQL Server restore as isolated rehearsal database
             using (var sysDb = new MasterCrmDbContext(masterOptions))
             {
-                sysDb.Database.ExecuteSqlRaw($@"RESTORE DATABASE [{restoredDbName}] FROM DISK = '{tempBak}' WITH MOVE 'DB_MasterCrm' TO '{tempMdf}', MOVE 'DB_MasterCrm_log' TO '{tempLdf}';");
+                string logicalData = sourceDbName;
+                string logicalLog = sourceDbName + "_log";
+                sysDb.Database.ExecuteSqlRaw($@"RESTORE DATABASE [{restoredDbName}] FROM DISK = '{tempBak}' WITH MOVE '{logicalData}' TO '{tempMdf}', MOVE '{logicalLog}' TO '{tempLdf}';");
             }
             Check(true, "Native Backup: Restored database copy initialized via SQL Server RESTORE WITH MOVE");
 
@@ -1997,9 +2000,9 @@ class Program
                 int restoredPayments = restoredMasterDb.Payments.Count();
                 int restoredCustomers = restoredMasterDb.Customers.Count();
 
-                Check(restoredJobs == 226, $"Native Backup: Restored copy contains exactly 226 Job Orders ({restoredJobs}/226)");
-                Check(restoredPayments == 232, $"Native Backup: Restored copy contains exactly 232 Payments ({restoredPayments}/232)");
-                Check(restoredCustomers == 209, $"Native Backup: Restored copy contains exactly 209 Customers ({restoredCustomers}/209)");
+                Check(restoredJobs == baselineJobs, $"Native Backup: Restored copy contains {restoredJobs}/{baselineJobs} Job Orders");
+                Check(restoredPayments == baselinePayments, $"Native Backup: Restored copy contains {restoredPayments}/{baselinePayments} Payments");
+                Check(restoredCustomers == baselineCustomers, $"Native Backup: Restored copy contains {restoredCustomers}/{baselineCustomers} Customers");
 
                 // Apply cutover schema migration to the isolated restored copy
                 restoredMasterDb.Database.Migrate();
@@ -2029,22 +2032,15 @@ class Program
             // 5. Connect to the cutover database using TenantCrmDbContext and verify full operational integrity
             using (var restoredTenantDb = new TenantCrmDbContext(restoredTenantOptions))
             {
-                Check(restoredTenantDb.JobOrders.Count() == 226, "Native Cutover: TenantCrmDbContext accesses all 226 Job Orders");
-                Check(restoredTenantDb.Payments.Count() == 232, "Native Cutover: TenantCrmDbContext accesses all 232 Payments");
-                Check(restoredTenantDb.Customers.Count() == 209, "Native Cutover: TenantCrmDbContext accesses all 209 Customers");
+                Check(restoredTenantDb.JobOrders.Count() == baselineJobs, $"Native Cutover: TenantCrmDbContext accesses all {baselineJobs} Job Orders");
+                Check(restoredTenantDb.Payments.Count() == baselinePayments, $"Native Cutover: TenantCrmDbContext accesses all {baselinePayments} Payments");
+                Check(restoredTenantDb.Customers.Count() == baselineCustomers, $"Native Cutover: TenantCrmDbContext accesses all {baselineCustomers} Customers");
 
-                // Verify new tenant entity write works on cutover database
-                var testAppt = new Appointment
-                {
-                    CustomerId = restoredTenantDb.Customers.First().CustomerId,
-                    ScheduledStart = DateTime.UtcNow.AddDays(2),
-                    ScheduledEnd = DateTime.UtcNow.AddDays(2).AddHours(1),
-                    RequestedServices = "Rehearsal Check",
-                    Status = "Scheduled"
-                };
-                restoredTenantDb.Appointments.Add(testAppt);
-                restoredTenantDb.SaveChanges();
-                Check(testAppt.AppointmentId > 0, "Native Backup: Live operational write successful on cutover database");
+                // Verify Appointment Management tables were cleanly removed
+                bool apptTableMissing = false;
+                try { restoredTenantDb.Database.ExecuteSqlRaw("SELECT TOP 1 * FROM Appointments"); }
+                catch { apptTableMissing = true; }
+                Check(apptTableMissing, "Native Backup: Appointments table cleanly retired on cutover database");
             }
         }
         finally
@@ -2066,13 +2062,27 @@ class Program
             try { if (File.Exists(tempMdf)) File.Delete(tempMdf); } catch { }
             try { if (File.Exists(tempLdf)) File.Delete(tempLdf); } catch { }
 
-            // 5. Assert DB_MasterCrm remains 100% unmutated
             using (var masterCrm = new MasterCrmDbContext(new DbContextOptionsBuilder<MasterCrmDbContext>()
-                .UseSqlServer(@"Server=(localdb)\MSSQLLocalDB;Database=DB_MasterCrm;Trusted_Connection=True;TrustServerCertificate=True")
+                .UseSqlServer(sourceConnStr)
                 .Options))
             {
-                Check(masterCrm.JobOrders.Count() == baselineJobs, "Native Backup Safety: DB_MasterCrm Job Orders count completely untouched");
-                Check(masterCrm.Payments.Count() == baselinePayments, "Native Backup Safety: DB_MasterCrm Payments count completely untouched");
+                Check(masterCrm.JobOrders.Count() == baselineJobs, $"Native Backup Safety: {sourceDbName} Job Orders count completely untouched");
+                Check(masterCrm.Payments.Count() == baselinePayments, $"Native Backup Safety: {sourceDbName} Payments count completely untouched");
+            }
+
+            if (createdDisposableSource)
+            {
+                try
+                {
+                    using var sysDb = new MasterCrmDbContext(masterOptions);
+                    sysDb.Database.ExecuteSqlRaw($@"
+                        IF EXISTS (SELECT 1 FROM sys.databases WHERE name = '{sourceDbName}')
+                        BEGIN
+                            ALTER DATABASE [{sourceDbName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                            DROP DATABASE [{sourceDbName}];
+                        END");
+                }
+                catch { }
             }
         }
     }

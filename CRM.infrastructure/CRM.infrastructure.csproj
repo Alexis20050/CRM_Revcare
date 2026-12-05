@@ -21,7 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CRM.domain\CRM.domain.csproj" />
-    <EmbeddedResource Include="data\HistoricalCompatibilityInventory.json" />
+    <EmbeddedResource Include="Data\HistoricalCompatibilityInventory.json" LogicalName="CRM.infrastructure.data.HistoricalCompatibilityInventory.json" />
   </ItemGroup>
 
   <ItemGroup>

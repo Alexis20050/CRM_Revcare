@@ -32,6 +32,8 @@ builder.Services.AddScoped<ITenantDbContextFactory, TenantDbContextFactory>();
 builder.Services.AddScoped<TenantRequestContext>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantRequestContext>().Database
     ?? throw new InvalidOperationException("No authorized tenant database is available."));
+builder.Services.AddSingleton<CloudBackupSyncService>();
+builder.Services.AddHostedService<CloudBackupBackgroundService>();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
@@ -52,6 +54,25 @@ if (args.Contains("--provision-staff", StringComparer.Ordinal) || args.Contains(
     {
         Console.WriteLine($"[STAFF] {r.Username} ({r.Role}) -> Created: {r.WasCreated}, Profile: {r.ProfileProvisioningStatus}, Active: {r.IsActive}");
     }
+    return;
+}
+if (args.Contains("--provision-tenant-b", StringComparer.Ordinal))
+{
+    await TenantBSeeder.ProvisionTenantBAsync(app.Services, app.Configuration);
+    Console.WriteLine("Tenant B provisioned, migrated, and seeded successfully.");
+    return;
+}
+if (args.Contains("--provision-tenant-c", StringComparer.Ordinal))
+{
+    await TenantCSeeder.ProvisionTenantCAsync(app.Services, app.Configuration);
+    Console.WriteLine("Tenant C provisioned, migrated, and seeded successfully.");
+    return;
+}
+if (args.Contains("--sync-cloud-backup", StringComparer.Ordinal))
+{
+    var sync = app.Services.GetRequiredService<CloudBackupSyncService>();
+    var summary = await sync.SyncMasterAndTenantAAsync();
+    Console.WriteLine("Cloud backup sync completed: " + string.Join("; ", summary));
     return;
 }
 app.Use(async (context, next) =>
@@ -131,14 +152,25 @@ app.MapBackendAuthentication();
 app.MapCrmEndpoints();
 app.MapAppointmentEndpoints();
 app.MapEstimateEndpoints();
+app.MapCancellationEndpoints();
 app.MapInsuranceEndpoints();
 app.MapCustomerFollowUpEndpoints();
 app.MapOperationalReportEndpoints();
-app.MapWorkshopEndpoints();
+app.MapBiAnalyticsEndpoints();
+app.MapBusinessActionEndpoints();
+app.MapCustomerRetentionEndpoints();
+app.MapWorkshopEndpoints(); 
 app.MapWorkforceEndpoints();
 app.MapTaskReviewEndpoints();
 app.MapStaffEndpoints();
 app.MapMasterAdminEndpoints();
+app.MapMasterAdminReportAndControlEndpoints();
+app.MapPost("/admin/backup/sync", async (CloudBackupSyncService sync, CancellationToken ct) =>
+{
+    var summary = await sync.SyncMasterAndTenantAAsync(ct);
+    return Results.Ok(new { synced = summary });
+})
+    .RequireAuthorization("MasterAdmin");
 app.Run();
 
 public partial class Program { }

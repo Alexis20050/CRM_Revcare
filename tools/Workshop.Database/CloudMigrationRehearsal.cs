@@ -213,7 +213,7 @@ public static class CloudMigrationRehearsal
             }
 
             // 8. Test live writes on aligned schema
-            Console.WriteLine("\n[8] Testing live operational writes on aligned schema (Estimates, Vehicles, Appointments)...");
+            Console.WriteLine("\n[8] Testing live operational writes on aligned schema (Estimates, Vehicles)...");
             using (var db = new TenantCrmDbContext(tenantOptions))
             {
                 var cust = await db.Customers.FirstAsync();
@@ -258,20 +258,6 @@ public static class CloudMigrationRehearsal
                 db.Estimates.Add(est);
                 await db.SaveChangesAsync();
                 Check(est.EstimateId > 0 && est.Lines.Count == 2, $"Estimate with 2 lines persisted successfully (EstimateId: {est.EstimateId})");
-
-                var appt = new Appointment
-                {
-                    CustomerId = cust.CustomerId,
-                    VehicleId = veh.VehicleId,
-                    ScheduledStart = DateTime.UtcNow.AddDays(1),
-                    ScheduledEnd = DateTime.UtcNow.AddDays(1).AddHours(2),
-                    RequestedServices = "Brake Rotor Replacement",
-                    Status = "Scheduled",
-                    Notes = "Aligned appointment test"
-                };
-                db.Appointments.Add(appt);
-                await db.SaveChangesAsync();
-                Check(appt.AppointmentId > 0, $"Appointment persisted successfully (AppointmentId: {appt.AppointmentId})");
             }
 
             Console.WriteLine("\n================================================================================");

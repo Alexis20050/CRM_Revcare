@@ -7,7 +7,6 @@ namespace CRM.infrastructure.data;
 public partial class MasterCrmDbContext
 {
     private static DateTime WorkshopNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Singapore Standard Time"));
-    public bool FinalInspectionConfirmed { get; set; }
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         EnsureWritableModel();

@@ -30,46 +30,6 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
         var changes = ChangeTracker.Entries().Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList();
         foreach (var entry in changes)
         {
-            if (entry.Entity is Appointment appointment)
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("Preserve appointment history instead of deleting it.");
-                if (string.IsNullOrWhiteSpace(appointment.Status))
-                    appointment.Status = "Scheduled";
-                if (!new[] { "Scheduled", "Checked In", "Cancelled", "No Show" }.Contains(appointment.Status))
-                    throw new InvalidOperationException("Appointment status must be Scheduled, Checked In, Cancelled, or No Show.");
-                var oldAppt = entry.State == EntityState.Added ? null : context.Set<Appointment>().AsNoTracking().FirstOrDefault(a => a.AppointmentId == appointment.AppointmentId);
-                if (oldAppt != null)
-                {
-                    if (oldAppt.Status != "Scheduled" && appointment.Status != oldAppt.Status)
-                        throw new InvalidOperationException($"Cannot change status of a {oldAppt.Status} appointment.");
-                    if (oldAppt.LinkedJobOrderId.HasValue && appointment.LinkedJobOrderId != oldAppt.LinkedJobOrderId)
-                        throw new InvalidOperationException("Cannot alter the linked job order of a checked-in appointment.");
-                    if (oldAppt.Status == "Scheduled" && appointment.ScheduledStart != oldAppt.ScheduledStart)
-                    {
-                        AuditEntries.Add(new AuditEntry
-                        {
-                            OccurredAtUtc = DateTime.UtcNow,
-                            Actor = AuditActor,
-                            EntityType = "Appointment",
-                            Action = "Rescheduled",
-                            Changes = System.Text.Json.JsonSerializer.Serialize(new { appointment.AppointmentId, PreviousStart = oldAppt.ScheduledStart, NewStart = appointment.ScheduledStart })
-                        });
-                    }
-                }
-                if (appointment.Status == "Cancelled")
-                {
-                    if (string.IsNullOrWhiteSpace(appointment.CancellationReason))
-                        throw new InvalidOperationException("A cancellation reason is required to cancel an appointment.");
-                    appointment.CancelledAt = DateTime.UtcNow;
-                    appointment.CancelledBy = string.IsNullOrWhiteSpace(appointment.CancelledBy) ? AuditActor : appointment.CancelledBy;
-                }
-                if (appointment.Status == "Checked In")
-                {
-                    if (appointment.LinkedJobOrderId == null && !ChangeTracker.Entries<JobOrder>().Any(j => j.State == EntityState.Added))
-                        throw new InvalidOperationException("Checked In appointments must link to a created job order.");
-                }
-            }
             if (entry.Entity is Inquiry inquiry && entry.State != EntityState.Deleted && inquiry.Status == "Converted" && inquiry.ConvertedJobOrderId == null)
             {
                 var priorStatus = entry.State == EntityState.Added ? null : Inquiries.AsNoTracking().Where(i => i.InquiryId == inquiry.InquiryId).Select(i => i.Status).FirstOrDefault();
@@ -92,12 +52,12 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
                     throw new InvalidOperationException("Choose a supported payment method.");
                 if (original == null && string.IsNullOrWhiteSpace(payment.PaymentType))
                     throw new InvalidOperationException("Choose a payment category.");
-                if (original == null && context is MasterCrmDbContext mDbPay && mDbPay.JobCancellationRequests.Any(r => r.JobOrderId == payment.JobOrderId && (r.Status == "Pending Review" || r.Status == "Pending Refund" || r.Status == "Requires Information")))
+                if (original == null && context.Set<JobCancellationRequest>().Any(r => r.JobOrderId == payment.JobOrderId && (r.Status == "Pending Review" || r.Status == "Pending Refund" || r.Status == "Requires Information")))
                     throw new InvalidOperationException("Cannot record payments while a cancellation request is pending review.");
                 if (payment.IsVoided)
                 {
                     if (string.IsNullOrWhiteSpace(payment.VoidReason)) throw new InvalidOperationException("A reason is required to void a payment.");
-                    if (context is MasterCrmDbContext mDbVoid && mDbVoid.Refunds.Any(r => r.PaymentId == payment.PaymentId || r.JobOrderId == payment.JobOrderId))
+                    if (context.Set<Refund>().Any(r => r.PaymentId == payment.PaymentId || r.JobOrderId == payment.JobOrderId))
                         throw new InvalidOperationException("This receipt has recorded refunds linked to it. Payments with associated refunds cannot be voided.");
                     payment.VoidedAtUtc = DateTime.UtcNow;
                     var paymentJob = JobOrders.AsNoTracking().SingleOrDefault(j => j.JobOrderId == payment.JobOrderId);
@@ -124,7 +84,7 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
                 if (job.TotalEstimatedCost is decimal cost && (cost < 0 || decimal.Round(cost, 2) != cost))
                     throw new InvalidOperationException("Estimated cost must be nonnegative with at most two decimal places.");
                 if (job.Status == "QA Checking" && old?.Status != "QA Checking")
-                    throw new InvalidOperationException("Final inspection is part of In Progress. Complete the job after inspection approval.");
+                    throw new InvalidOperationException("Separate QA stage is retired. Advance jobs from In Progress directly to Completed once tasks are Done.");
                 if (old != null && (old.Status is "Completed" or "Released") &&
                     (old.AssignedMechanicUserId != job.AssignedMechanicUserId || old.AssignedMechanic != job.AssignedMechanic))
                     throw new InvalidOperationException("Completed or released jobs cannot be reassigned.");
@@ -148,9 +108,10 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
                         throw new InvalidOperationException("Completed or released jobs cannot be cancelled. Use warranty or correction workflows.");
                     if (paid > 0)
                     {
-                        bool hasCompletedReview = context is MasterCrmDbContext mDb &&
-                            (mDb.JobCancellationRequests.Local.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Completed" || r.Status == "Approved" || r.Status == "Pending Refund")) ||
-                             mDb.JobCancellationRequests.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Completed" || r.Status == "Approved" || r.Status == "Pending Refund")));
+                        var reqSet = context.Set<JobCancellationRequest>();
+                        bool hasCompletedReview =
+                            reqSet.Local.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Completed" || r.Status == "Approved" || r.Status == "Pending Refund")) ||
+                            reqSet.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Completed" || r.Status == "Approved" || r.Status == "Pending Refund"));
                         if (!hasCompletedReview)
                         {
                             throw new InvalidOperationException($"This job has recorded payments of PHP {paid:N2}. Cancellation with existing payments requires financial refund review.");
@@ -183,10 +144,11 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
                 if (old?.Status == "Cancelled")
                     throw new InvalidOperationException("Cancelled jobs are in a terminal state and cannot continue ordinary workshop processing.");
 
-                bool isCancellationReviewActiveForJob = context is MasterCrmDbContext mDbStage &&
-                    (mDbStage.JobCancellationRequests.Local.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Pending Review" || r.Status == "Requires Information")) ||
-                     (!mDbStage.JobCancellationRequests.Local.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Completed" || r.Status == "Rejected" || r.Status == "Withdrawn")) &&
-                      mDbStage.JobCancellationRequests.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Pending Review" || r.Status == "Pending Refund" || r.Status == "Requires Information"))));
+                var reqStageSet = context.Set<JobCancellationRequest>();
+                bool isCancellationReviewActiveForJob =
+                    reqStageSet.Local.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Pending Review" || r.Status == "Requires Information")) ||
+                    (!reqStageSet.Local.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Completed" || r.Status == "Rejected" || r.Status == "Withdrawn")) &&
+                     reqStageSet.Any(r => r.JobOrderId == job.JobOrderId && (r.Status == "Pending Review" || r.Status == "Pending Refund" || r.Status == "Requires Information")));
 
                 if (isCancellationReviewActiveForJob && job.Status != "Cancelled")
                 {
@@ -228,9 +190,19 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
                     {
                         ValidateMechanicEligibility(job, job.AssignedMechanicUserId);
                     }
-                    if (next >= 2 && (JobTasks.Any(t => t.JobOrderId == job.JobOrderId && t.Status != "Done" && t.Status != "Completed") ||
-                        changes.Any(e => e.Entity is JobTask t && t.JobOrderId == job.JobOrderId && t.Status != "Done" && t.Status != "Completed" && e.State != EntityState.Deleted)))
-                        throw new InvalidOperationException("Finish all job tasks before final inspection or completion.");
+                    if (next >= 2)
+                    {
+                        var dbActiveTasks = JobTasks.Where(t => t.JobOrderId == job.JobOrderId && t.Status != "Cancelled" && t.Status != "Withdrawn").ToList();
+                        foreach (var pendingChange in changes.Where(e => e.Entity is JobTask t && t.JobOrderId == job.JobOrderId))
+                        {
+                            var tEnt = (JobTask)pendingChange.Entity;
+                            dbActiveTasks.RemoveAll(x => x.JobTaskId == tEnt.JobTaskId && tEnt.JobTaskId != 0);
+                            if (pendingChange.State != EntityState.Deleted && tEnt.Status != "Cancelled" && tEnt.Status != "Withdrawn")
+                                dbActiveTasks.Add(tEnt);
+                        }
+                        if (dbActiveTasks.Count == 0 || dbActiveTasks.Any(t => t.Status != "Done" && t.Status != "Completed"))
+                            throw new InvalidOperationException("Finish all active job tasks before completing the job.");
+                    }
                 }
                 if (next == 3 && (job.TotalEstimatedCost == null || paid < job.TotalEstimatedCost))
                     throw new InvalidOperationException("Pay the outstanding balance before releasing the vehicle.");
@@ -238,14 +210,12 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
                 job.CompletedAt = old?.CompletedAt;
                 if (next == 2 && previous != next)
                 {
-                    if (context is MasterCrmDbContext legacy && !legacy.FinalInspectionConfirmed)
-                        throw new InvalidOperationException("Confirm that the final inspection passed before completing this job.");
                     if (job.StartedAt > WorkshopNow) throw new InvalidOperationException("Start time cannot be after completion.");
                     job.CompletedAt = WorkshopNow;
                     if (context is MasterCrmDbContext)
                         AuditEntries.Add(new AuditEntry { OccurredAtUtc = DateTime.UtcNow, Actor = AuditActor,
-                            EntityType = "JobOrder", Action = "FinalInspectionApproved",
-                            Changes = System.Text.Json.JsonSerializer.Serialize(new { job.JobOrderId, Approved = true }) });
+                            EntityType = "JobOrder", Action = "JobCompleted",
+                            Changes = System.Text.Json.JsonSerializer.Serialize(new { job.JobOrderId, CompletedAt = job.CompletedAt }) });
                 }
             }
             if (entry.Entity is JobTask task)
@@ -308,9 +278,7 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
 
                     if ((previousTask.Status is "Done" or "Completed") && (task.Status is "Pending" or "Ongoing"))
                     {
-                        bool isAuthorizedRework = context is TenantCrmDbContext { IsReviewOperation: true };
-                        if (!isAuthorizedRework)
-                            throw new InvalidOperationException($"Completed task #{task.JobTaskId} cannot be moved back to {task.Status}. Reversing completed task status is prohibited.");
+                        throw new InvalidOperationException($"Completed task #{task.JobTaskId} cannot be moved back to {task.Status}. Reversing completed task status is prohibited.");
                     }
 
                     if (previousTask.Status == "Ongoing" && task.Status == "Pending")

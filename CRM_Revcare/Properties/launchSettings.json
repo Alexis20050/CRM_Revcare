@@ -13,7 +13,8 @@
       "commandName": "Project",
       "commandLineArgs": "--tenant",
       "environmentVariables": {
-        "REVCARE_API_BASE_URL": "https://localhost:7105"
+        "REVCARE_API_BASE_URL": "https://localhost:7105",
+        "REVCARE_CRM_MODULES_ONLY": "true"
       }
     }
   }
