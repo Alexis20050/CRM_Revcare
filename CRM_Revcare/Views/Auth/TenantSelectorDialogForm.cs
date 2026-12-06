@@ -42,6 +42,7 @@ internal sealed partial class TenantSelectorDialogForm : Form
 
         workspaceList.DoubleClick += (s, e) => ConfirmSelection();
         enterButton.Click += (s, e) => ConfirmSelection();
+        AcceptButton = enterButton;
     }
 
     private void ConfirmSelection()

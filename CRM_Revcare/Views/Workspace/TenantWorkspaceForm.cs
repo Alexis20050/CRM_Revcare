@@ -289,6 +289,19 @@ internal partial class TenantWorkspaceForm : Form
                 Filter();
             });
         workspace.Panel2.Controls.Add(recordsPagerBar);
+        recordsEmptyLabel = new Label
+        {
+            Text = "No matching records found. Try clearing or adjusting your filters.",
+            AutoSize = false,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Segoe UI", 10F, FontStyle.Italic),
+            ForeColor = RevCareTheme.TextSecondary,
+            BackColor = Color.White,
+            Visible = false
+        };
+        workspace.Panel2.Controls.Add(recordsEmptyLabel);
+        recordsEmptyLabel.BringToFront();
 
         jobsPagerBar = TableViewHelper.CreatePagerBar(
             () => { if (jobsPage != 1) { jobsPage = 1; BindJobOverview(lastWorkshopMatching); } },
@@ -1823,6 +1836,8 @@ internal partial class TenantWorkspaceForm : Form
         }
         if (recordsPageInfoLabel != null)
             TableViewHelper.UpdatePagerControls(recordsFirstBtn, recordsPrevBtn, recordsPageInfoLabel, recordsNextBtn, recordsLastBtn, recordsPage, totalRecordPages, totalFilteredRecords, pageSize);
+        if (recordsEmptyLabel != null)
+            recordsEmptyLabel.Visible = totalFilteredRecords == 0 && !busy;
 
         // REMOVE AUTOMATIC RECORD SELECTION
         bool found = false;
@@ -1975,7 +1990,18 @@ internal partial class TenantWorkspaceForm : Form
                 MessageBox.Show(this, $"Job #{row["jobOrderId"]} is {row["status"]} and can no longer be edited.", "Job Order Locked", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            Choice("customerId", "Customer", await Customers()); Text("vehicleDetails", "Vehicle details", true);
+            Choice("customerId", "Customer", await Customers());
+            if (!existing && api.HasModule("Branching") && string.IsNullOrWhiteSpace(api.BranchCode) && branchNamesById.Count > 1)
+            {
+                var branchChoices = branchNamesById.OrderBy(kv => kv.Key)
+                    .Select(kv => new TenantChoice(kv.Key.ToString(), kv.Value))
+                    .ToList();
+                Choice("branchId", "Branch", branchChoices);
+                row["branchId"] = branchFilter.SelectedItem is BranchFilterOption bo && bo.BranchId > 0
+                    ? bo.BranchId.ToString()
+                    : branchChoices[0].Value;
+            }
+            Text("vehicleDetails", "Vehicle details", true);
             fields.Add(new("totalEstimatedCost", "Approved estimate", "decimal")); Text("inquiryNotes", "Intake notes");
             if (!existing) { row["status"] = "In Queue"; }
             var activeServices = (await api.Send("GET", "crm/services")).AsArray().Where(s => s["isActive"].GetValue<bool>()).ToList();
@@ -2158,6 +2184,8 @@ internal partial class TenantWorkspaceForm : Form
             {
                 int? chosenVehicleId = jobOrderForm.SelectedVehicleId;
                 body["vehicleId"] = chosenVehicleId.HasValue ? JsonValue.Create(chosenVehicleId.Value) : null;
+                if (body["branchId"] != null && int.TryParse(body["branchId"]!.ToString(), out int bid))
+                    body["branchId"] = bid;
                 return null;
             };
         }
@@ -2849,6 +2877,7 @@ internal partial class TenantWorkspaceForm : Form
     }
 
     private readonly Dictionary<int, string> branchNamesById = new();
+    private Label? recordsEmptyLabel;
 
     private string FormatRecordCellValue(JsonObject row, string key)
     {

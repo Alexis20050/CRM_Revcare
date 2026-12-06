@@ -18,6 +18,8 @@ internal sealed class BusinessActionsControl : UserControl
 
     private readonly TenantApiClient api;
     private readonly ComboBox statusFilter;
+    private readonly ComboBox branchFilter;
+    private readonly Dictionary<int, string> branchCodeById = new();
     private readonly DataGridView grid;
     private readonly Button btnAdd, btnUpdateStatus, btnPromo, btnRefresh;
     private readonly Label[] kpiValues = new Label[4];
@@ -44,6 +46,13 @@ internal sealed class BusinessActionsControl : UserControl
         statusFilter.Items.AddRange(["All Statuses", "Planned", "In Progress", "Completed"]);
         statusFilter.SelectedIndex = 0;
 
+        branchFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 148, Font = new Font("Segoe UI", 9F), Margin = new Padding(0, 4, 8, 4), Visible = false };
+        branchFilter.Items.Add("All Branches");
+        branchFilter.SelectedIndex = 0;
+        branchFilter.SelectedIndexChanged += (_, _) => RenderGrid();
+        if (api.HasModule("Branching") && string.IsNullOrWhiteSpace(api.BranchCode))
+            _ = LoadBranchesAsync();
+
         if (onBackToBi != null)
         {
             var btnBack = new Button { Text = "← Back to BI", Size = new Size(106, 32), Margin = new Padding(0, 2, 10, 2) };
@@ -62,7 +71,7 @@ internal sealed class BusinessActionsControl : UserControl
         RevCareTheme.StyleSecondaryButton(btnPromo);
         RevCareTheme.StyleSecondaryButton(btnRefresh);
 
-        toolbar.Controls.AddRange([statusFilter, btnAdd, btnUpdateStatus, btnPromo, btnRefresh]);
+        toolbar.Controls.AddRange([statusFilter, branchFilter, btnAdd, btnUpdateStatus, btnPromo, btnRefresh]);
 
         var kpiRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 82, ColumnCount = 4, Padding = new Padding(0, 10, 0, 10), BackColor = PageBg };
         for (int i = 0; i < 4; i++) kpiRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
@@ -148,18 +157,34 @@ internal sealed class BusinessActionsControl : UserControl
 
     public async Task LoadAsync()
     {
-        var node = await api.Send("GET", "crm/bi/actions");
-        actions = node is JsonArray arr ? arr.OfType<JsonObject>().ToList() : new();
-        RenderGrid();
+        UseWaitCursor = true;
+        btnRefresh.Enabled = false;
+        try
+        {
+            var node = await api.Send("GET", "crm/bi/actions");
+            actions = node is JsonArray arr ? arr.OfType<JsonObject>().ToList() : new();
+            RenderGrid();
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            btnRefresh.Enabled = true;
+        }
     }
 
     private void RenderGrid()
     {
         string filter = statusFilter.SelectedIndex > 0 ? statusFilter.SelectedItem?.ToString() ?? "" : "";
-        var filtered = string.IsNullOrEmpty(filter) ? actions : actions.Where(a => string.Equals(a["status"]?.ToString(), filter, StringComparison.OrdinalIgnoreCase)).ToList();
+        int selectedBranchId = branchFilter.Visible && branchFilter.SelectedItem is ActionBranchOption bo ? bo.BranchId : 0;
+
+        var filtered = actions
+            .Where(a => string.IsNullOrEmpty(filter) || string.Equals(a["status"]?.ToString(), filter, StringComparison.OrdinalIgnoreCase))
+            .Where(a => selectedBranchId <= 0 || (a["branchId"]?.GetValue<int>() ?? 0) == selectedBranchId)
+            .ToList();
 
         var dt = new DataTable();
         dt.Columns.Add("ActionId", typeof(int));
+        if (branchCodeById.Count > 1) dt.Columns.Add("Branch", typeof(string));
         dt.Columns.Add("Source Finding", typeof(string));
         dt.Columns.Add("System Action", typeof(string));
         dt.Columns.Add("Target Group", typeof(string));
@@ -171,26 +196,63 @@ internal sealed class BusinessActionsControl : UserControl
 
         foreach (var a in filtered)
         {
-            dt.Rows.Add(
-                a["actionId"]?.GetValue<int>() ?? 0,
-                a["sourceFinding"]?.ToString() ?? "",
-                a["systemAction"]?.ToString() ?? "",
-                a["targetGroup"]?.ToString() ?? "",
-                a["reason"]?.ToString() ?? "",
-                a["responsibleStaff"]?.ToString() ?? "",
-                a["status"]?.ToString() ?? "",
-                a["actualOutcome"]?.ToString() ?? "",
-                RevCareTheme.FormatUtcTimestamp(a["createdAtUtc"]?.ToString(), ""));
+            var rowVals = new List<object> { a["actionId"]?.GetValue<int>() ?? 0 };
+            if (branchCodeById.Count > 1)
+            {
+                int bid = a["branchId"]?.GetValue<int>() ?? 0;
+                rowVals.Add(branchCodeById.GetValueOrDefault(bid, bid > 0 ? $"Branch {bid}" : ""));
+            }
+            rowVals.Add(a["sourceFinding"]?.ToString() ?? "");
+            rowVals.Add(a["systemAction"]?.ToString() ?? "");
+            rowVals.Add(a["targetGroup"]?.ToString() ?? "");
+            rowVals.Add(a["reason"]?.ToString() ?? "");
+            rowVals.Add(a["responsibleStaff"]?.ToString() ?? "");
+            rowVals.Add(a["status"]?.ToString() ?? "");
+            rowVals.Add(a["actualOutcome"]?.ToString() ?? "");
+            rowVals.Add(RevCareTheme.FormatUtcTimestamp(a["createdAtUtc"]?.ToString(), ""));
+            dt.Rows.Add(rowVals.ToArray());
         }
 
         grid.DataSource = dt;
         if (grid.Columns.Contains("ActionId")) grid.Columns["ActionId"]!.Width = 70;
+        if (grid.Columns.Contains("Branch")) grid.Columns["Branch"]!.Width = 78;
         if (grid.Columns.Contains("Status")) grid.Columns["Status"]!.Width = 95;
-        kpiValues[0].Text = actions.Count.ToString();
-        kpiValues[1].Text = actions.Count(a => string.Equals(a["status"]?.ToString(), "Planned", StringComparison.OrdinalIgnoreCase)).ToString();
-        kpiValues[2].Text = actions.Count(a => string.Equals(a["status"]?.ToString(), "In Progress", StringComparison.OrdinalIgnoreCase)).ToString();
-        kpiValues[3].Text = actions.Count(a => string.Equals(a["status"]?.ToString(), "Completed", StringComparison.OrdinalIgnoreCase)).ToString();
+        kpiValues[0].Text = filtered.Count.ToString();
+        kpiValues[1].Text = filtered.Count(a => string.Equals(a["status"]?.ToString(), "Planned", StringComparison.OrdinalIgnoreCase)).ToString();
+        kpiValues[2].Text = filtered.Count(a => string.Equals(a["status"]?.ToString(), "In Progress", StringComparison.OrdinalIgnoreCase)).ToString();
+        kpiValues[3].Text = filtered.Count(a => string.Equals(a["status"]?.ToString(), "Completed", StringComparison.OrdinalIgnoreCase)).ToString();
         btnUpdateStatus.Enabled = SelectedAction != null;
+    }
+
+    private async Task LoadBranchesAsync()
+    {
+        try
+        {
+            var branches = await api.GetBranchesAsync();
+            if (IsDisposed) return;
+            branchCodeById.Clear();
+            branchFilter.Items.Clear();
+            branchFilter.Items.Add("All Branches");
+            foreach (var node in branches)
+            {
+                if (node is not JsonObject b) continue;
+                int bid = b["branchId"]?.GetValue<int>() ?? 0;
+                string code = b["branchCode"]?.ToString() ?? "";
+                string name = b["branchName"]?.ToString() ?? code;
+                if (bid <= 0 || string.IsNullOrWhiteSpace(code)) continue;
+                branchCodeById[bid] = code;
+                branchFilter.Items.Add(new ActionBranchOption(bid, $"{code} — {name}"));
+            }
+            branchFilter.SelectedIndex = 0;
+            branchFilter.Visible = branchFilter.Items.Count > 2;
+            RenderGrid();
+        }
+        catch { }
+    }
+
+    private sealed record ActionBranchOption(int BranchId, string Display)
+    {
+        public override string ToString() => Display;
     }
 
     private static void DrawBorder(object? sender, PaintEventArgs e)

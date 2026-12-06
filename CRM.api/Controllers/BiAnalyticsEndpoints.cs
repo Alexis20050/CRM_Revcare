@@ -17,6 +17,7 @@ public static class BiAnalyticsEndpoints
             int? days,
             DateTime? fromUtc,
             DateTime? toUtc,
+            int? branchId,
             TenantCrmDbContext db,
             PlatformMasterDbContext master,
             ClaimsPrincipal user) =>
@@ -24,6 +25,7 @@ public static class BiAnalyticsEndpoints
             string tenantId = user.FindFirstValue("tenant_id") ?? "";
             var tenant = await master.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.TenantId == tenantId);
             string tenantDisplayName = tenant?.DisplayName ?? "RevCare Auto Hub";
+            int? effectiveBranchId = TenantPermissions.GetUserBranchId(user) ?? (branchId is > 0 ? branchId : null);
 
             var now = DateTime.UtcNow;
             DateTime endUtc = toUtc?.ToUniversalTime() ?? now;
@@ -56,6 +58,23 @@ public static class BiAnalyticsEndpoints
             var estimates = await db.Estimates.AsNoTracking().ToListAsync();
             var complaints = await db.Complaints.AsNoTracking().Where(c => c.IsActive).ToListAsync();
             var feedbacks = await db.Feedbacks.AsNoTracking().Where(f => f.IsActive).ToListAsync();
+
+            if (effectiveBranchId.HasValue)
+            {
+                int bid = effectiveBranchId.Value;
+                jobs = jobs.Where(j => j.BranchId == bid).ToList();
+                var branchJobIds = jobs.Select(j => j.JobOrderId).ToHashSet();
+                var branchCustIds = jobs.Where(j => j.CustomerId.HasValue).Select(j => j.CustomerId!.Value).ToHashSet();
+                tasks = tasks.Where(t => branchJobIds.Contains(t.JobOrderId)).ToList();
+                payments = payments.Where(p => p.BranchId == bid || branchJobIds.Contains(p.JobOrderId)).ToList();
+                refunds = refunds.Where(r => branchJobIds.Contains(r.JobOrderId)).ToList();
+                complaints = complaints.Where(c => !c.JobOrderId.HasValue || branchJobIds.Contains(c.JobOrderId.Value)).ToList();
+                feedbacks = feedbacks.Where(f => branchJobIds.Contains(f.JobOrderId)).ToList();
+                inquiries = inquiries.Where(i =>
+                    (i.ConvertedJobOrderId.HasValue && branchJobIds.Contains(i.ConvertedJobOrderId.Value)) ||
+                    (i.CustomerId.HasValue && branchCustIds.Contains(i.CustomerId.Value))).ToList();
+                customers = customers.Where(c => branchCustIds.Contains(c.CustomerId)).ToList();
+            }
 
             var jobById = jobs.ToDictionary(j => j.JobOrderId);
 

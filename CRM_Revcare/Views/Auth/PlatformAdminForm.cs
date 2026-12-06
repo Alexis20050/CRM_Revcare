@@ -389,7 +389,7 @@ internal sealed partial class PlatformAdminForm : Form
         var btnSyncNow = CreateActionButton("Run Cloud Backup Sync Now", ActiveNavBg, Color.White);
         btnSyncNow.Location = new Point(14, 62);
         btnSyncNow.Width = 220;
-        btnSyncNow.Click += async (_, _) => await TriggerBackupSyncAsync();
+        btnSyncNow.Click += async (_, _) => await TriggerBackupSyncAsync(btnSyncNow);
         backupBody.Controls.AddRange([lblBackupStatus, lblBackupResult, btnSyncNow]);
         backupCard.Controls.AddRange([backupBody, backupHdr]);
 
@@ -884,8 +884,12 @@ internal sealed partial class PlatformAdminForm : Form
         }
     }
 
-    private async Task TriggerBackupSyncAsync()
+    private async Task TriggerBackupSyncAsync(Button btnSyncNow)
     {
+        string prevText = btnSyncNow.Text;
+        UseWaitCursor = true;
+        btnSyncNow.Enabled = false;
+        btnSyncNow.Text = "Syncing to Cloud...";
         try
         {
             var res = await api.TriggerBackupSyncAsync();
@@ -897,6 +901,12 @@ internal sealed partial class PlatformAdminForm : Form
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Backup Sync", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            btnSyncNow.Enabled = true;
+            btnSyncNow.Text = prevText;
         }
     }
 

@@ -84,14 +84,14 @@ class Program
             }
         using (var pickerHost = new Form { Size = new Size(420, 120) })
         {
-            var cb = new ComboBox { Width = 280 };
-            cb.Items.AddRange(new object[] { "Juan Dela Cruz", "Maria Santos" });
-            pickerHost.Controls.Add(cb);
-            SearchableComboBoxHelper.MakeSearchable(cb, "Select Customer");
+            var tlp = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1 };
+            var cb = new ComboBox { Dock = DockStyle.Fill };
+            tlp.Controls.Add(cb, 0, 0);
+            pickerHost.Controls.Add(tlp);
+            SearchableComboBoxHelper.Attach(pickerHost, cb, new[] { new TenantChoice("1", "Juan Dela Cruz"), new TenantChoice("2", "Maria Santos") }, "Select Customer");
             pickerHost.Show();
             Application.DoEvents();
-            bool hasSelectBtn = pickerHost.Controls.Find("selectBtn", true).Any() ||
-                                cb.Parent?.Controls.OfType<Button>().Any(b => b.Text.Contains("Select")) == true;
+            bool hasSelectBtn = tlp.Controls.OfType<Control>().SelectMany(c => c.Controls.OfType<Button>()).Any(b => b.Text.Contains("Select"));
             if (!hasSelectBtn) throw new Exception("SearchableComboBoxHelper did not attach the Select modal button.");
             pickerHost.Close();
         }

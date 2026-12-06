@@ -66,7 +66,18 @@ internal sealed class TenantAppointmentsDialogForm : Form
             cmbStatusFilter, btnConfirm, btnCheckIn, btnCancelAppt
         ]);
 
-        var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 630, Padding = new Padding(12) };
+        var split = new SplitContainer { Dock = DockStyle.Fill, Padding = new Padding(12) };
+        bool splitInit = false;
+        void EnsureSplitWidth()
+        {
+            if (splitInit || split.Width < 500) return;
+            split.Panel1MinSize = 320;
+            split.Panel2MinSize = 310;
+            split.SplitterDistance = Math.Max(320, split.Width - 340);
+            splitInit = true;
+        }
+        split.HandleCreated += (_, _) => EnsureSplitWidth();
+        split.SizeChanged += (_, _) => EnsureSplitWidth();
         grid.Dock = DockStyle.Fill;
         grid.BackgroundColor = Color.White;
         grid.BorderStyle = BorderStyle.FixedSingle;
@@ -87,11 +98,14 @@ internal sealed class TenantAppointmentsDialogForm : Form
         }
 
         AddLbl("Customer:");
-        cmbCustomer.SetBounds(14, y, 285, 26);
+        var custHost = new TableLayoutPanel { Location = new Point(14, y), Size = new Size(285, 32), ColumnCount = 1, RowCount = 1, Margin = new Padding(0) };
+        custHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        cmbCustomer.Dock = DockStyle.Fill;
         cmbCustomer.DropDownStyle = ComboBoxStyle.DropDownList;
         cmbCustomer.SelectedIndexChanged += async (_, _) => await LoadVehiclesForCustomerAsync();
-        right.Controls.Add(cmbCustomer);
-        y += 38;
+        custHost.Controls.Add(cmbCustomer, 0, 0);
+        right.Controls.Add(custHost);
+        y += 40;
 
         AddLbl("Vehicle:");
         cmbVehicle.SetBounds(14, y, 285, 26);
@@ -131,16 +145,20 @@ internal sealed class TenantAppointmentsDialogForm : Form
         Shown += async (_, _) => { await LoadCustomersAsync(); await LoadAppointmentsAsync(); };
     }
 
+    private bool customerSearchAttached;
+
     private async Task LoadCustomersAsync()
     {
         var arr = await api.Send("GET", "crm/customers") as JsonArray;
         if (arr == null || IsDisposed) return;
         cmbCustomer.Items.Clear();
+        var choices = new List<TenantChoice>();
         foreach (var c in arr.OfType<JsonObject>())
         {
             int id = c["customerId"]?.GetValue<int>() ?? 0;
             string name = c["fullName"]?.ToString() ?? "";
             cmbCustomer.Items.Add(new ComboItem(id, name));
+            choices.Add(new TenantChoice(id.ToString(), name));
         }
         if (cmbCustomer.Items.Count > 0)
         {
@@ -151,6 +169,11 @@ internal sealed class TenantAppointmentsDialogForm : Form
                     if (cmbCustomer.Items[i] is ComboItem ci && ci.Id == prefillCustomerId.Value) { idx = i; break; }
             }
             cmbCustomer.SelectedIndex = idx;
+        }
+        if (!customerSearchAttached && choices.Count > 0)
+        {
+            SearchableComboBoxHelper.Attach(this, cmbCustomer, choices, "Search or select customer...");
+            customerSearchAttached = true;
         }
     }
 

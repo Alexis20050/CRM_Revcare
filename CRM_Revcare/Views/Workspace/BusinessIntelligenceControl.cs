@@ -22,6 +22,7 @@ internal sealed class BusinessIntelligenceControl : UserControl
     private readonly Action<string, string?, string>? onGraphDrilldown;
 
     private readonly ComboBox rangeSelector;
+    private readonly ComboBox branchSelector;
     private readonly DateTimePicker dtpFrom, dtpTo;
     private readonly Button btnApplyCustom, btnRefresh, btnReport;
     private readonly Label lblRangeMeta;
@@ -116,6 +117,23 @@ internal sealed class BusinessIntelligenceControl : UserControl
         ]);
         rangeSelector.SelectedIndex = 5; // Last 6 Months
 
+        branchSelector = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 148,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Margin = new Padding(4, 3, 6, 0),
+            Visible = false
+        };
+        branchSelector.Items.Add("All Branches");
+        branchSelector.SelectedIndex = 0;
+        branchSelector.SelectedIndexChanged += async (_, _) =>
+        {
+            if (Visible) await LoadAsync();
+        };
+        if (api.HasModule("Branching") && string.IsNullOrWhiteSpace(api.BranchCode))
+            _ = LoadBranchesAsync();
+
         var lblRangeCaption = new Label
         {
             Text = "Date Range:",
@@ -130,7 +148,7 @@ internal sealed class BusinessIntelligenceControl : UserControl
         RevCareTheme.StylePrimaryButton(btnApplyCustom);
 
         // Right-to-left order adds from right edge inward
-        toolbarRight.Controls.AddRange([btnReport, btnRefresh, btnApplyCustom, dtpTo, lblTo, dtpFrom, lblFrom, rangeSelector, lblRangeCaption]);
+        toolbarRight.Controls.AddRange([btnReport, btnRefresh, btnApplyCustom, dtpTo, lblTo, dtpFrom, lblFrom, rangeSelector, lblRangeCaption, branchSelector]);
         headerBar.Controls.Add(toolbarRight);
         headerBar.Controls.Add(lblRangeMeta);
         root.Controls.Add(headerBar);
@@ -382,11 +400,53 @@ internal sealed class BusinessIntelligenceControl : UserControl
     public async Task LoadAsync()
     {
         string query = GetCurrentRangeQuery();
+        if (branchSelector.Visible && branchSelector.SelectedItem is BiBranchOption opt && opt.BranchId > 0)
+            query += $"&branchId={opt.BranchId}";
 
-        currentDashboard = await api.Send("GET", $"crm/bi/dashboard?{query}") as JsonObject;
-        if (currentDashboard == null) return;
+        UseWaitCursor = true;
+        btnRefresh.Enabled = false;
+        btnRefresh.Text = "Loading...";
+        try
+        {
+            currentDashboard = await api.Send("GET", $"crm/bi/dashboard?{query}") as JsonObject;
+            if (currentDashboard == null) return;
 
-        RenderDashboard(currentDashboard);
+            RenderDashboard(currentDashboard);
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            btnRefresh.Enabled = true;
+            btnRefresh.Text = "Refresh";
+        }
+    }
+
+    private async Task LoadBranchesAsync()
+    {
+        try
+        {
+            var branches = await api.GetBranchesAsync();
+            if (IsDisposed) return;
+            branchSelector.Items.Clear();
+            branchSelector.Items.Add("All Branches");
+            foreach (var node in branches)
+            {
+                if (node is not JsonObject b) continue;
+                int bid = b["branchId"]?.GetValue<int>() ?? 0;
+                string code = b["branchCode"]?.ToString() ?? "";
+                string name = b["branchName"]?.ToString() ?? code;
+                if (bid > 0 && !string.IsNullOrWhiteSpace(code))
+                    branchSelector.Items.Add(new BiBranchOption(bid, $"{code} — {name}"));
+            }
+            branchSelector.SelectedIndex = 0;
+            branchSelector.Visible = branchSelector.Items.Count > 2;
+        }
+        catch { }
+    }
+
+    private sealed record BiBranchOption(int BranchId, string Display)
+    {
+        public override string ToString() => Display;
     }
 
     private void RenderDashboard(JsonObject dash)

@@ -529,6 +529,18 @@ class BackendSmoke
                 {
                     Check(ex.Message.Contains("must match parent Job Order branch"), "Cross-branch payment creation fails closed at DbContext layer");
                 }
+
+                // 5. Verify consolidated owner can target a branch on JobOrder creation and filter BI dashboard by branchId
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerCToken);
+                var southJob = await Read<JobOrder>(await client.PostAsJsonAsync("/crm/job-orders",
+                    new JobOrderWrite(northJob.CustomerId!.Value, "2026 South Unit", 3000m, default, "In Queue", "South branch intake", ["Oil and filter change"], [], BranchId: southBranch.BranchId)));
+                Check(southJob.BranchId == southBranch.BranchId, "Plan C owner can create a Job Order targeting a specific branch");
+
+                var biAllC = await Read<JsonElement>(await client.GetAsync("/crm/bi/dashboard?days=30"));
+                var biSouthC = await Read<JsonElement>(await client.GetAsync($"/crm/bi/dashboard?days=30&branchId={southBranch.BranchId}"));
+                Check(biAllC.GetProperty("kpis").GetProperty("totalJobsInRange").GetInt32() >= 2 &&
+                      biSouthC.GetProperty("kpis").GetProperty("totalJobsInRange").GetInt32() == 1,
+                    "Plan C BI dashboard filters job metrics accurately by branchId");
                 dbC.Entry(invalidPayment).State = EntityState.Detached;
             }
             finally { await dbC.Database.EnsureDeletedAsync(); }
