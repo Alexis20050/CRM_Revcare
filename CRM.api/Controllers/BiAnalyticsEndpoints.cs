@@ -305,91 +305,138 @@ public static class BiAnalyticsEndpoints
                 };
             }).ToList();
 
-            // Recommended Business Actions based on actual BI findings
-            var recommendedActions = new List<object>();
-            if (overallRetention.Eligible > 0 && overallRetention.Pct < 75.0)
+            // Recommended Business Actions based on actual BI findings, prioritized by severity and untracked status
+            var activeActionsByFinding = new Dictionary<string, (int ActiveCount, string LatestStatus)>(StringComparer.OrdinalIgnoreCase);
+            if (!db.IsLegacyPrototypeTenantA)
             {
-                recommendedActions.Add(new
+                var actionQuery = db.BusinessActions.AsNoTracking();
+                if (effectiveBranchId.HasValue)
+                    actionQuery = actionQuery.Where(a => a.BranchId == effectiveBranchId.Value);
+                var existingActions = await actionQuery.OrderByDescending(a => a.ActionId).ToListAsync();
+                foreach (var grp in existingActions.GroupBy(a => a.SourceFinding ?? "", StringComparer.OrdinalIgnoreCase))
                 {
-                    title = "Customer retention campaign",
-                    summary = $"Retention is {overallRetention.Pct}% ({overallRetention.Returned}/{overallRetention.Eligible} returned within 90d). Follow up with eligible customers.",
-                    sourceFinding = "Low customer retention",
-                    systemAction = "Create customer follow-up",
-                    targetGroup = "Customers due for 90-day service return",
-                    suggestedReason = $"Retention rate is {overallRetention.Pct}% over the selected window; schedule advisor follow-up to encourage repeat visits.",
-                    targetModule = "retentions"
-                });
+                    if (string.IsNullOrWhiteSpace(grp.Key)) continue;
+                    int activeCnt = grp.Count(a => !string.Equals(a.Status, "Completed", StringComparison.OrdinalIgnoreCase));
+                    string latestStatus = grp.First().Status;
+                    activeActionsByFinding[grp.Key] = (activeCnt, latestStatus);
+                }
+            }
+
+            var scoredRecommendations = new List<(bool HasActive, int Score, object Payload)>();
+            void AddRecommendation(string title, string summary, string sourceFinding, string systemAction, string targetGroup, string suggestedReason, string targetModule, string severity, int score)
+            {
+                activeActionsByFinding.TryGetValue(sourceFinding, out var tracked);
+                scoredRecommendations.Add((tracked.ActiveCount > 0, score, new
+                {
+                    title,
+                    summary,
+                    sourceFinding,
+                    systemAction,
+                    targetGroup,
+                    suggestedReason,
+                    targetModule,
+                    severity,
+                    activeActionCount = tracked.ActiveCount,
+                    latestActionStatus = tracked.LatestStatus ?? ""
+                }));
+            }
+
+            if (overallRetention.Eligible >= 3 && overallRetention.Pct < 70.0)
+            {
+                bool high = overallRetention.Pct < 45.0;
+                AddRecommendation(
+                    title: "Customer retention campaign",
+                    summary: $"Retention is {overallRetention.Pct}% ({overallRetention.Returned}/{overallRetention.Eligible} returned within 90d). Follow up with eligible customers.",
+                    sourceFinding: "Low customer retention",
+                    systemAction: "Create customer follow-up",
+                    targetGroup: "Customers due for 90-day service return",
+                    suggestedReason: $"Retention rate is {overallRetention.Pct}% over the selected window; schedule advisor follow-up to encourage repeat visits.",
+                    targetModule: "retentions",
+                    severity: high ? "High" : "Medium",
+                    score: high ? 95 : 65);
             }
             int unconvertedCount = Math.Max(0, totalInq - convertedInq);
-            if (unconvertedCount > 0)
+            if (unconvertedCount >= 3 || (totalInq > 0 && conversionRatePct < 80.0))
             {
-                recommendedActions.Add(new
-                {
-                    title = "Unconverted inquiries",
-                    summary = $"{unconvertedCount} inquiry/ies ({100.0 - conversionRatePct:0.#}%) have not converted to Job Orders.",
-                    sourceFinding = "Low inquiry conversion",
-                    systemAction = "Create inquiry follow-up",
-                    targetGroup = $"{unconvertedCount} unconverted inquiries",
-                    suggestedReason = $"Recover {unconvertedCount} potential customers from unconverted inquiries and unapproved estimates.",
-                    targetModule = "inquiries"
-                });
+                bool high = unconvertedCount >= 15 || conversionRatePct < 60.0;
+                AddRecommendation(
+                    title: "Unconverted inquiries",
+                    summary: $"{unconvertedCount} inquiry/ies ({100.0 - conversionRatePct:0.#}%) have not converted to Job Orders.",
+                    sourceFinding: "Low inquiry conversion",
+                    systemAction: "Create inquiry follow-up",
+                    targetGroup: $"{unconvertedCount} unconverted inquiries",
+                    suggestedReason: $"Recover {unconvertedCount} potential customers from unconverted inquiries and unapproved estimates.",
+                    targetModule: "inquiries",
+                    severity: high ? "High" : "Medium",
+                    score: high ? 90 : 60);
             }
             int lowRatings = rangeFeedbacks.Count(f => f.RatingScore <= 3);
-            if (lowRatings > 0)
+            if (lowRatings >= 2 || (rangeFeedbacks.Count > 0 && csatScore < 85.0))
             {
-                recommendedActions.Add(new
-                {
-                    title = "Service recovery",
-                    summary = $"{lowRatings} customer rating(s) at 3 stars or below require service recovery outreach.",
-                    sourceFinding = "Low satisfaction",
-                    systemAction = "Create customer recovery action",
-                    targetGroup = $"{lowRatings} dissatisfied/neutral customers",
-                    suggestedReason = $"Address {lowRatings} low feedback scores (CSAT {csatScore}%) to prevent customer churn.",
-                    targetModule = "feedbacks"
-                });
+                bool high = lowRatings >= 10 || csatScore < 75.0;
+                AddRecommendation(
+                    title: "Service recovery",
+                    summary: $"{lowRatings} customer rating(s) at 3 stars or below (CSAT {csatScore:0.#}%) require service recovery outreach.",
+                    sourceFinding: "Low satisfaction",
+                    systemAction: "Create customer recovery action",
+                    targetGroup: $"{lowRatings} dissatisfied/neutral customers",
+                    suggestedReason: $"Address {lowRatings} low feedback scores (CSAT {csatScore:0.#}%) to prevent customer churn.",
+                    targetModule: "feedbacks",
+                    severity: high ? "High" : "Medium",
+                    score: high ? 92 : 62);
             }
             if (openComplaintsCount > 0)
             {
                 string topCat = complaintAnalysis.FirstOrDefault()?.category ?? "Service issues";
-                recommendedActions.Add(new
-                {
-                    title = "Resolve recurring complaints",
-                    summary = $"{openComplaintsCount} open complaint(s); top category: {topCat}.",
-                    sourceFinding = "Recurring complaints",
-                    systemAction = "Create complaint resolution action",
-                    targetGroup = $"Open complaints ({topCat})",
-                    suggestedReason = $"Prioritize {openComplaintsCount} open complaints led by '{topCat}' to reduce repeated customer concerns.",
-                    targetModule = "complaints"
-                });
+                bool high = urgentComplaintsCount > 0 || openComplaintsCount >= 10;
+                string urgentNote = urgentComplaintsCount > 0 ? $" ({urgentComplaintsCount} urgent)" : "";
+                AddRecommendation(
+                    title: "Resolve recurring complaints",
+                    summary: $"{openComplaintsCount} open complaint(s){urgentNote}; top category: {topCat}.",
+                    sourceFinding: "Recurring complaints",
+                    systemAction: "Create complaint resolution action",
+                    targetGroup: $"Open complaints ({topCat})",
+                    suggestedReason: $"Prioritize {openComplaintsCount} open complaints{urgentNote} led by '{topCat}' to reduce repeated customer concerns.",
+                    targetModule: "complaints",
+                    severity: high ? "High" : "Medium",
+                    score: high ? 98 : 68);
             }
-            if (revenueGrowthPct < 0)
+            if (revenueGrowthPct <= -5.0)
             {
-                recommendedActions.Add(new
-                {
-                    title = "Service Promotion",
-                    summary = $"Net collections changed by {revenueGrowthPct:0.#}% vs. previous period.",
-                    sourceFinding = "Declining revenue",
-                    systemAction = "Create targeted promotion",
-                    targetGroup = "Low-demand period service promo",
-                    suggestedReason = $"Improve revenue during softer demand period ({revenueGrowthPct:0.#}% vs prior window).",
-                    targetModule = "retentions"
-                });
+                bool high = revenueGrowthPct <= -15.0;
+                AddRecommendation(
+                    title: "Service Promotion",
+                    summary: $"Net collections dropped {Math.Abs(revenueGrowthPct):0.#}% vs. previous period.",
+                    sourceFinding: "Declining revenue",
+                    systemAction: "Create targeted promotion",
+                    targetGroup: "Low-demand period service promo",
+                    suggestedReason: $"Improve revenue during softer demand period ({revenueGrowthPct:0.#}% vs prior window).",
+                    targetModule: "retentions",
+                    severity: high ? "High" : "Medium",
+                    score: high ? 94 : 64);
             }
-            if (serviceDemand.Count >= 2)
+            if (serviceDemand.Count >= 2 && serviceDemand[0].count >= 3)
             {
                 string top1 = serviceDemand[0].serviceName;
                 string top2 = serviceDemand[1].serviceName;
-                recommendedActions.Add(new
-                {
-                    title = "Service Bundle Opportunity",
-                    summary = $"Highest demand services ({top1}, {top2}). Create or update service bundles.",
-                    sourceFinding = "High service demand",
-                    systemAction = "Create service bundle",
-                    targetGroup = $"{top1} + {top2} bundle",
-                    suggestedReason = $"Capitalize on top-requested services ({top1} and {top2}) with a bundled package.",
-                    targetModule = "workshop"
-                });
+                int topSum = serviceDemand[0].count + serviceDemand[1].count;
+                AddRecommendation(
+                    title: "Service Bundle Opportunity",
+                    summary: $"Highest demand services ({top1}, {top2} — {topSum} jobs). Create or update service bundles.",
+                    sourceFinding: "High service demand",
+                    systemAction: "Create service bundle",
+                    targetGroup: $"{top1} + {top2} bundle",
+                    suggestedReason: $"Capitalize on top-requested services ({top1} and {top2}, {topSum} jobs) with a bundled package.",
+                    targetModule: "workshop",
+                    severity: "Opportunity",
+                    score: 40);
             }
+
+            var recommendedActions = scoredRecommendations
+                .OrderBy(r => r.HasActive ? 1 : 0)
+                .ThenByDescending(r => r.Score)
+                .Select(r => r.Payload)
+                .ToList();
 
             return Results.Ok(new
             {

@@ -162,10 +162,6 @@ public partial class TenantCrmDbContext : DbContext
                 entity.Ignore(x => x.CancelledAtUtc);
                 entity.Ignore(x => x.CancellationReason);
                 entity.Ignore(x => x.CancelledBy);
-                entity.Ignore(x => x.IsArchived);
-                entity.Ignore(x => x.ArchivedAtUtc);
-                entity.Ignore(x => x.ArchivedBy);
-                entity.Ignore(x => x.ArchiveReason);
             });
 
             builder.Entity<Payment>(entity =>
@@ -182,10 +178,6 @@ public partial class TenantCrmDbContext : DbContext
                 entity.Ignore(x => x.ServiceNameSnapshot);
                 entity.Ignore(x => x.CategorySnapshot);
                 entity.Ignore(x => x.StageOrder);
-                entity.Ignore(x => x.IsArchived);
-                entity.Ignore(x => x.ArchivedAtUtc);
-                entity.Ignore(x => x.ArchivedBy);
-                entity.Ignore(x => x.ArchiveReason);
             });
 
             builder.Entity<ServiceOffering>(entity =>

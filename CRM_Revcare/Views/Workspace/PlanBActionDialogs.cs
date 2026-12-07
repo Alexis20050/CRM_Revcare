@@ -386,65 +386,121 @@ internal static class PlanBActionDialogs
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            ClientSize = new Size(460, 360),
-            BackColor = Color.White
+            ClientSize = new Size(520, 468),
+            BackColor = Color.FromArgb(248, 250, 252),
+            Font = new Font("Segoe UI", 9F)
         };
 
-        int y = 16;
-        void AddLbl(string t)
+        var header = new Panel { Dock = DockStyle.Top, Height = 62, BackColor = Color.FromArgb(30, 58, 95) };
+        header.Controls.Add(new Label
         {
-            dlg.Controls.Add(new Label { Text = t, Location = new Point(20, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold) });
-            y += 20;
-        }
+            Text = "Create Targeted Promotion",
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 11.5F, FontStyle.Bold),
+            Location = new Point(20, 10),
+            AutoSize = true
+        });
+        header.Controls.Add(new Label
+        {
+            Text = "Launch a trackable discount campaign for retention or BI recovery.",
+            ForeColor = Color.FromArgb(203, 213, 225),
+            Font = new Font("Segoe UI", 8.5F),
+            Location = new Point(20, 34),
+            AutoSize = true
+        });
+        dlg.Controls.Add(header);
 
-        AddLbl("Promo Code & Name *");
-        var txtCode = new TextBox { Location = new Point(20, y), Width = 140, PlaceholderText = "e.g., SAVE15" };
-        var txtName = new TextBox { Location = new Point(170, y), Width = 268, PlaceholderText = "Campaign Name" };
-        dlg.Controls.AddRange([txtCode, txtName]);
-        y += 34;
+        var card = new Panel { Location = new Point(16, 76), Size = new Size(488, 326), BackColor = Color.White };
+        card.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Color.FromArgb(226, 232, 240));
+            e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+        };
+        dlg.Controls.Add(card);
 
-        AddLbl("Discount Type, Value & Scope");
-        var cmbType = new ComboBox { Location = new Point(20, y), Width = 130, DropDownStyle = ComboBoxStyle.DropDownList };
+        Label MakeLbl(string text, int x, int yPos) => new()
+        {
+            Text = text,
+            Location = new Point(x, yPos),
+            AutoSize = true,
+            UseMnemonic = false,
+            Font = new Font("Segoe UI", 8.75F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(30, 41, 59)
+        };
+
+        // Row 1: Promo Code & Campaign Name
+        card.Controls.Add(MakeLbl("Promo Code *", 18, 16));
+        card.Controls.Add(MakeLbl("Campaign Name *", 178, 16));
+        var txtCode = new TextBox { Location = new Point(18, 38), Width = 148, PlaceholderText = "e.g., SAVE15", CharacterCasing = CharacterCasing.Upper };
+        var txtName = new TextBox { Location = new Point(178, 38), Width = 292, PlaceholderText = "e.g., Rainy Season PMS 15% Off" };
+        card.Controls.AddRange([txtCode, txtName]);
+
+        // Row 2: Discount Type, Value, Scope
+        card.Controls.Add(MakeLbl("Discount Type", 18, 76));
+        var lblValue = MakeLbl("Value (%) *", 178, 76);
+        card.Controls.Add(lblValue);
+        card.Controls.Add(MakeLbl("Service Scope", 322, 76));
+
+        var cmbType = new ComboBox { Location = new Point(18, 98), Width = 148, DropDownStyle = ComboBoxStyle.DropDownList };
         cmbType.Items.AddRange(["Percent", "FixedPeso"]);
         cmbType.SelectedIndex = 0;
-        var txtVal = new TextBox { Location = new Point(160, y), Width = 120, Text = "10" };
-        var cmbScope = new ComboBox { Location = new Point(290, y), Width = 148, DropDownStyle = ComboBoxStyle.DropDownList };
+        var txtVal = new TextBox { Location = new Point(178, 98), Width = 132, Text = "10", PlaceholderText = "10" };
+        var cmbScope = new ComboBox { Location = new Point(322, 98), Width = 148, DropDownStyle = ComboBoxStyle.DropDownList };
         cmbScope.Items.AddRange(["All", "Mechanical", "Detailing"]);
         cmbScope.SelectedIndex = 0;
-        dlg.Controls.AddRange([cmbType, txtVal, cmbScope]);
-        y += 34;
+        cmbType.SelectedIndexChanged += (_, _) =>
+        {
+            lblValue.Text = cmbType.SelectedItem?.ToString() == "FixedPeso" ? "Amount (₱) *" : "Value (%) *";
+        };
+        card.Controls.AddRange([cmbType, txtVal, cmbScope]);
 
-        AddLbl("Target BI Reason");
+        // Row 3: Valid Until & Max Uses
+        card.Controls.Add(MakeLbl("Valid Until", 18, 136));
+        card.Controls.Add(MakeLbl("Max Uses (0 = Unlimited)", 178, 136));
+        var dtpValidTo = new DateTimePicker { Location = new Point(18, 158), Width = 148, Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddDays(30) };
+        var numMaxUses = new NumericUpDown { Location = new Point(178, 158), Width = 132, Minimum = 0, Maximum = 100000, Value = 0 };
+        card.Controls.AddRange([dtpValidTo, numMaxUses]);
+
+        // Row 4: Target BI Reason
+        card.Controls.Add(MakeLbl("Target BI Reason", 18, 196));
         var txtReason = new TextBox
         {
-            Location = new Point(20, y),
-            Width = 418,
-            Height = 64,
+            Location = new Point(18, 218),
+            Width = 452,
+            Height = 68,
             Multiline = true,
+            ScrollBars = ScrollBars.Vertical,
             Text = !string.IsNullOrWhiteSpace(defaultReason) ? defaultReason : "Improve revenue during low-demand periods"
         };
-        dlg.Controls.Add(txtReason);
-        y += 74;
+        card.Controls.Add(txtReason);
 
-        var lblErr = new Label { Location = new Point(20, y), Width = 418, Height = 20, ForeColor = RevCareTheme.Danger };
-        dlg.Controls.Add(lblErr);
-        y += 24;
+        var lblErr = new Label { Location = new Point(18, 294), Width = 452, Height = 22, ForeColor = RevCareTheme.Danger, Font = new Font("Segoe UI", 8.5F, FontStyle.Bold) };
+        card.Controls.Add(lblErr);
 
-        var btnSave = new Button { Text = "Create Promo", Location = new Point(240, y), Size = new Size(110, 34) };
-        var btnCancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(358, y), Size = new Size(80, 34) };
+        var btnSave = new Button { Text = "Create Promotion", Location = new Point(282, 416), Size = new Size(134, 36) };
+        var btnCancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(424, 416), Size = new Size(80, 36) };
         RevCareTheme.StylePrimaryButton(btnSave);
         RevCareTheme.StyleSecondaryButton(btnCancel);
         dlg.Controls.AddRange([btnSave, btnCancel]);
+        dlg.AcceptButton = btnSave;
+        dlg.CancelButton = btnCancel;
 
         bool saved = false;
         btnSave.Click += async (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(txtCode.Text) || string.IsNullOrWhiteSpace(txtName.Text) || !decimal.TryParse(txtVal.Text, out decimal val) || val <= 0)
             {
-                lblErr.Text = "Enter valid promo code, name, and positive discount value.";
+                lblErr.Text = "Enter a valid promo code, campaign name, and positive discount value.";
                 return;
             }
+            if (cmbType.SelectedItem?.ToString() == "Percent" && val > 100)
+            {
+                lblErr.Text = "Percent discount cannot exceed 100%.";
+                return;
+            }
+            dlg.UseWaitCursor = true;
             btnSave.Enabled = false;
+            btnSave.Text = "Creating...";
             try
             {
                 var promoBody = new JsonObject
@@ -454,8 +510,11 @@ internal static class PlanBActionDialogs
                     ["discountType"] = cmbType.SelectedItem?.ToString() ?? "Percent",
                     ["discountValue"] = val,
                     ["scope"] = cmbScope.SelectedItem?.ToString() ?? "All",
-                    ["targetReason"] = txtReason.Text.Trim()
+                    ["targetReason"] = txtReason.Text.Trim(),
+                    ["validToUtc"] = dtpValidTo.Value.Date.AddDays(1).AddSeconds(-1).ToUniversalTime().ToString("O")
                 };
+                if (numMaxUses.Value > 0)
+                    promoBody["maxUses"] = (int)numMaxUses.Value;
                 if (linkedBusinessActionId.HasValue)
                     promoBody["linkedBusinessActionId"] = linkedBusinessActionId.Value;
                 await api.Send("POST", "crm/retentions/promotions", promoBody);
@@ -467,6 +526,11 @@ internal static class PlanBActionDialogs
             {
                 lblErr.Text = ex.Message;
                 btnSave.Enabled = true;
+                btnSave.Text = "Create Promotion";
+            }
+            finally
+            {
+                dlg.UseWaitCursor = false;
             }
         };
 

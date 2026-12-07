@@ -584,6 +584,18 @@ internal sealed class BusinessIntelligenceControl : UserControl
         }
     }
 
+    private static GraphicsPath CreateRoundedRectPath(Rectangle bounds, int radius)
+    {
+        int d = radius * 2;
+        var path = new GraphicsPath();
+        path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+        path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+        path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+        path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
     private Panel CreateRecommendationCard(JsonObject rec, int cardWidth)
     {
         string finding = rec["sourceFinding"]?.ToString() ?? "";
@@ -591,90 +603,185 @@ internal sealed class BusinessIntelligenceControl : UserControl
         {
             "Low customer retention" => (Color.FromArgb(22, 163, 74), Color.FromArgb(240, 253, 244), "↻"),
             "Low inquiry conversion" => (Color.FromArgb(37, 99, 235), Color.FromArgb(239, 246, 255), "▽"),
-            "Declining revenue" => (Color.FromArgb(217, 119, 6), Color.FromArgb(255, 251, 235), "📣"),
+            "Declining revenue" => (Color.FromArgb(217, 119, 6), Color.FromArgb(255, 251, 235), "↘"),
             "Recurring complaints" => (Color.FromArgb(220, 38, 38), Color.FromArgb(254, 242, 242), "!"),
             "Low satisfaction" => (Color.FromArgb(124, 58, 237), Color.FromArgb(245, 243, 255), "★"),
             _ => (Color.FromArgb(14, 165, 233), Color.FromArgb(240, 249, 255), "◆")
         };
 
+        string severity = rec["severity"]?.ToString() ?? "Medium";
+        int activeCount = rec["activeActionCount"]?.GetValue<int>() ?? 0;
+        string summaryText = rec["summary"]?.ToString() ?? "";
+
+        int bodyWidth = Math.Max(140, cardWidth - 66);
+        using var bodyFont = new Font("Segoe UI", 8.25F);
+        int measuredBodyHeight = TextRenderer.MeasureText(
+            summaryText,
+            bodyFont,
+            new Size(bodyWidth, 200),
+            TextFormatFlags.WordBreak).Height;
+        int bodyHeight = Math.Max(30, measuredBodyHeight + 4);
+        int cardHeight = 42 + bodyHeight + 36;
+
+        bool hovered = false;
         var card = new Panel
         {
             Width = cardWidth,
-            Height = 82,
+            Height = cardHeight,
             BackColor = Color.White,
-            Margin = new Padding(0, 0, 0, 6),
-            Padding = new Padding(8, 6, 8, 6)
+            Margin = new Padding(0, 0, 0, 8),
+            Padding = new Padding(0)
         };
         card.Paint += (_, pe) =>
         {
-            using var pen = new Pen(CardBorder, 1);
-            pe.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+            var g = pe.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(1, 1, card.Width - 3, card.Height - 3);
+            using var path = CreateRoundedRectPath(rect, 8);
+            using var fillBrush = new SolidBrush(hovered ? Color.FromArgb(248, 250, 252) : Color.White);
+            g.FillPath(fillBrush, path);
+
+            using var borderPen = new Pen(hovered ? Color.FromArgb(148, 163, 184) : Color.FromArgb(226, 232, 240), 1);
+            g.DrawPath(borderPen, path);
+
+            // Subtle left status strip clipped to card
+            var prevClip = g.Clip;
+            g.SetClip(path);
+            using var accentBrush = new SolidBrush(severity == "High" ? Color.FromArgb(220, 38, 38) : accent);
+            g.FillRectangle(accentBrush, 1, 1, 4, card.Height - 2);
+            g.Clip = prevClip;
         };
 
-        var iconBox = new Label
+        var iconBox = new Panel
         {
-            Text = glyph,
-            Size = new Size(32, 32),
-            Location = new Point(8, 24),
-            TextAlign = ContentAlignment.MiddleCenter,
-            Font = new Font("Segoe UI", 11F, FontStyle.Bold),
-            ForeColor = accent,
-            BackColor = bg,
+            Size = new Size(34, 34),
+            Location = new Point(12, 12),
+            BackColor = Color.Transparent,
             Cursor = Cursors.Hand
+        };
+        iconBox.Paint += (_, pe) =>
+        {
+            pe.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var p = CreateRoundedRectPath(new Rectangle(0, 0, 33, 33), 8);
+            using var br = new SolidBrush(bg);
+            pe.Graphics.FillPath(br, p);
+            TextRenderer.DrawText(
+                pe.Graphics,
+                glyph,
+                new Font("Segoe UI Symbol", 11F, FontStyle.Bold),
+                new Rectangle(0, 0, 34, 34),
+                accent,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        };
+
+        // Top-right pill badge (Severity or Tracked count)
+        string pillText = activeCount > 0
+            ? $"{activeCount} ACTIVE"
+            : (severity == "High" ? "HIGH" : severity == "Opportunity" ? "IDEA" : "MED");
+        Color pillBg = activeCount > 0
+            ? Color.FromArgb(220, 252, 231)
+            : severity == "High" ? Color.FromArgb(254, 226, 226)
+            : severity == "Opportunity" ? Color.FromArgb(224, 242, 254)
+            : Color.FromArgb(241, 245, 249);
+        Color pillFg = activeCount > 0
+            ? Color.FromArgb(21, 128, 61)
+            : severity == "High" ? Color.FromArgb(185, 28, 28)
+            : severity == "Opportunity" ? Color.FromArgb(3, 105, 161)
+            : Color.FromArgb(71, 85, 105);
+
+        int pillW = activeCount > 0 ? 64 : 46;
+        var pill = new Label
+        {
+            Text = pillText,
+            Size = new Size(pillW, 20),
+            Location = new Point(cardWidth - pillW - 12, 11),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Segoe UI", 7.25F, FontStyle.Bold),
+            BackColor = pillBg,
+            ForeColor = pillFg
+        };
+
+        var lblTitle = new Label
+        {
+            Text = rec["title"]?.ToString() ?? "",
+            Location = new Point(54, 11),
+            Size = new Size(Math.Max(90, cardWidth - 54 - pillW - 18), 20),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Font = new Font("Segoe UI", 9.25F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(15, 23, 42),
+            AutoEllipsis = true,
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand
+        };
+
+        var lblReason = new Label
+        {
+            Text = summaryText,
+            Location = new Point(54, 34),
+            Size = new Size(bodyWidth, bodyHeight),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Font = new Font("Segoe UI", 8.25F),
+            ForeColor = Color.FromArgb(71, 85, 105),
+            BackColor = Color.Transparent
+        };
+
+        int footerY = 38 + bodyHeight;
+        var lnkOpen = new LinkLabel
+        {
+            Text = "Open module →",
+            Location = new Point(54, footerY + 5),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+            LinkColor = Color.FromArgb(37, 99, 235),
+            ActiveLinkColor = NavyHeader,
+            LinkBehavior = LinkBehavior.HoverUnderline,
+            BackColor = Color.Transparent
         };
 
         var btnCreate = new Button
         {
-            Text = "Create",
-            Size = new Size(58, 26),
+            Text = activeCount > 0 ? "+ Add Action" : "Create Action",
+            Size = new Size(94, 26),
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(cardWidth - 66, 27),
+            Location = new Point(cardWidth - 106, footerY),
             Font = new Font("Segoe UI", 8F, FontStyle.Bold),
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(248, 250, 252),
-            ForeColor = NavyHeader,
+            BackColor = activeCount > 0 ? Color.White : NavyHeader,
+            ForeColor = activeCount > 0 ? NavyHeader : Color.White,
             Cursor = Cursors.Hand
         };
-        btnCreate.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
-
-        int textW = Math.Max(110, cardWidth - 118);
-        var lblTitle = new Label
-        {
-            Text = rec["title"]?.ToString() ?? "",
-            Location = new Point(48, 7),
-            Width = textW,
-            Height = 18,
-            Font = new Font("Segoe UI", 8.75F, FontStyle.Bold),
-            ForeColor = Color.FromArgb(15, 23, 42),
-            AutoEllipsis = true,
-            Cursor = Cursors.Hand
-        };
-        var lblReason = new Label
-        {
-            Text = $"Reason: {rec["summary"]}",
-            Location = new Point(48, 26),
-            Width = textW,
-            Height = 48,
-            Font = new Font("Segoe UI", 7.6F),
-            ForeColor = RevCareTheme.TextSecondary
-        };
+        btnCreate.FlatAppearance.BorderColor = activeCount > 0 ? Color.FromArgb(203, 213, 225) : NavyHeader;
 
         string targetModule = rec["targetModule"]?.ToString() ?? "retentions";
         iconBox.Click += (_, _) => navigateAction(targetModule, null);
         lblTitle.Click += (_, _) => navigateAction(targetModule, null);
+        lnkOpen.LinkClicked += (_, _) => navigateAction(targetModule, null);
         btnCreate.Click += async (_, _) =>
         {
-            await PlanBActionDialogs.ShowDocumentBiActionAsync(
+            if (await PlanBActionDialogs.ShowDocumentBiActionAsync(
                 this,
                 api,
                 rec["sourceFinding"]?.ToString(),
                 rec["systemAction"]?.ToString(),
                 rec["targetGroup"]?.ToString(),
                 rec["suggestedReason"]?.ToString(),
-                navigateAction);
+                navigateAction))
+            {
+                await LoadAsync();
+            }
         };
 
-        card.Controls.AddRange([iconBox, lblTitle, lblReason, btnCreate]);
+        void SetHover(bool on)
+        {
+            if (hovered == on) return;
+            hovered = on;
+            card.Invalidate();
+        }
+        card.MouseEnter += (_, _) => SetHover(true);
+        card.MouseLeave += (_, _) => { if (!card.ClientRectangle.Contains(card.PointToClient(Cursor.Position))) SetHover(false); };
+
+        card.Controls.AddRange([iconBox, lblTitle, pill, lblReason, lnkOpen, btnCreate]);
         return card;
     }
 
