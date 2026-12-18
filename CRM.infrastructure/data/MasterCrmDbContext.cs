@@ -134,6 +134,15 @@ namespace CRM.infrastructure.data
                 entity.HasIndex(x => x.Name).IsUnique();
             });
 
+            builder.Entity<Customer>().Ignore(x => x.BranchId);
+            builder.Entity<Customer>().Ignore(x => x.FirstName);
+            builder.Entity<Customer>().Ignore(x => x.LastName);
+            builder.Entity<AuditEntry>().Ignore(x => x.BranchId);
+            builder.Entity<Complaint>().Ignore(x => x.BranchId);
+            builder.Entity<Feedback>().Ignore(x => x.BranchId);
+            builder.Entity<JobCancellationRequest>().Ignore(x => x.BranchId);
+            builder.Entity<Refund>().Ignore(x => x.BranchId);
+
             builder.Entity<Estimate>(entity =>
             {
                 entity.HasKey(x => x.EstimateId);
@@ -143,6 +152,7 @@ namespace CRM.infrastructure.data
                 entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
                 entity.Property(x => x.Notes).HasMaxLength(1000);
                 entity.Ignore(x => x.InquiryId);
+                entity.Ignore(x => x.BranchId);
                 entity.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(x => x.Vehicle).WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasIndex(x => x.EstimateNumber).IsUnique();
@@ -185,6 +195,7 @@ namespace CRM.infrastructure.data
 
             builder.Entity<Inquiry>(entity =>
             {
+                entity.Ignore(x => x.BranchId);
                 entity.HasOne(x => x.Vehicle).WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
             });
 
@@ -242,6 +253,7 @@ namespace CRM.infrastructure.data
                 {
                     entity.ToTable("Branches");
                     entity.HasKey(x => x.BranchId);
+                    entity.Ignore(x => x.ManagerUserId);
                     entity.Property(x => x.BranchCode).HasMaxLength(50).IsRequired();
                     entity.Property(x => x.BranchName).HasMaxLength(200).IsRequired();
                     entity.Property(x => x.Address).HasMaxLength(500);
@@ -270,6 +282,9 @@ namespace CRM.infrastructure.data
                 {
                     entity.ToTable("TenantStaff");
                     entity.HasKey(x => x.UserId);
+                    entity.Property(x => x.DisplayName).HasMaxLength(150);
+                    entity.Ignore(x => x.FirstName);
+                    entity.Ignore(x => x.LastName);
                     entity.Ignore(x => x.Role);
                     entity.Ignore(x => x.IsActive);
                     entity.Ignore(x => x.HasLoginAccount);

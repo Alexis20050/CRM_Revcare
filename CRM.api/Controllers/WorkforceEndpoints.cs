@@ -53,11 +53,7 @@ public static class WorkforceEndpoints
 
             if (isTech)
             {
-                string callerRole = TenantPermissions.ExtractBaseRole(user.FindFirstValue("tenant_role"));
-                var dirIdsSameRole = (await db.Staff.AsNoTracking()
-                    .Where(s => !s.HasLoginAccount && s.IsActive && s.Role == callerRole)
-                    .Select(s => s.UserId)
-                    .ToListAsync()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var dirIdsSameRole = await WorkshopEndpointHelpers.GetSharedDirectoryIdsForCallerAsync(db, user);
 
                 bool isAssignedToJob = job.AssignedMechanicUserId == userId
                     || (!string.IsNullOrWhiteSpace(job.AssignedMechanicUserId) && dirIdsSameRole.Contains(job.AssignedMechanicUserId))
@@ -67,10 +63,9 @@ public static class WorkforceEndpoints
                 if (!isAssignedToJob) return Results.Forbid();
             }
 
-            var customerName = await db.Customers.AsNoTracking()
+            var customerName = (await db.Customers.AsNoTracking()
                 .Where(c => c.CustomerId == job.CustomerId)
-                .Select(c => c.FullName)
-                .FirstOrDefaultAsync() ?? "Customer";
+                .FirstOrDefaultAsync())?.FullName ?? "Customer";
 
             var staffLookup = await WorkshopEndpointHelpers.BuildStaffDisplayLookupAsync(db, master, tenantId);
 
@@ -148,8 +143,9 @@ public static class WorkforceEndpoints
                 .Select(s => s.UserId)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var staffMetaMap = allStaffRows.ToDictionary(s => s.UserId, StringComparer.OrdinalIgnoreCase);
+            string? callerBranchCode = TenantPermissions.ExtractBranchCode(user.FindFirstValue("tenant_role"));
             var sharedDirectoryIds = allStaffRows
-                .Where(s => !s.HasLoginAccount && s.IsActive && string.Equals(s.Role, callerBaseRole, StringComparison.OrdinalIgnoreCase))
+                .Where(s => !s.HasLoginAccount && s.IsActive && WorkshopEndpointHelpers.IsMatchingSharedDirectoryRole(s.Role, callerBaseRole, callerBranchCode))
                 .Select(s => s.UserId)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var pendingCancelJobIds = !db.IsLegacyPrototypeTenantA
@@ -215,7 +211,7 @@ public static class WorkforceEndpoints
                         x.task.JobOrderId,
                         VehicleDetails = x.job.VehicleDisplay,
                         JobStatus = x.job.Status,
-                        Customer = db.Customers.Where(c => c.CustomerId == x.job.CustomerId).Select(c => c.FullName).FirstOrDefault(),
+                        Customer = db.Customers.Where(c => c.CustomerId == x.job.CustomerId).Select(c => (c.FirstName + " " + c.LastName).Trim()).FirstOrDefault(),
                         x.task.ServiceId,
                         x.task.ServiceNameSnapshot,
                         x.task.Remarks,
@@ -296,7 +292,7 @@ public static class WorkforceEndpoints
                     x.task.JobOrderId,
                     VehicleDetails = x.job.VehicleDisplay,
                     JobStatus = x.job.Status,
-                    Customer = db.Customers.Where(c => c.CustomerId == x.job.CustomerId).Select(c => c.FullName).FirstOrDefault(),
+                    Customer = db.Customers.Where(c => c.CustomerId == x.job.CustomerId).Select(c => (c.FirstName + " " + c.LastName).Trim()).FirstOrDefault(),
                     x.task.ServiceId,
                     x.task.ServiceNameSnapshot,
                     x.task.Remarks,
@@ -333,7 +329,7 @@ public static class WorkforceEndpoints
                     JobOrderId = job.JobOrderId,
                     VehicleDetails = job.VehicleDisplay,
                     JobStatus = job.Status,
-                    Customer = db.Customers.Where(c => c.CustomerId == job.CustomerId).Select(c => c.FullName).FirstOrDefault(),
+                    Customer = db.Customers.Where(c => c.CustomerId == job.CustomerId).Select(c => (c.FirstName + " " + c.LastName).Trim()).FirstOrDefault(),
                     ServiceId = "(No services requested)",
                     ServiceNameSnapshot = (string?)"(No services requested)",
                     Remarks = "",
@@ -467,8 +463,28 @@ public static class WorkforceEndpoints
             string tenantId = user.FindFirst("tenant_id")?.Value
                 ?? (await db.DatabaseIdentity.Select(d => d.TenantId).FirstOrDefaultAsync())
                 ?? "tenant-a";
-            var members = await master.Memberships.AsNoTracking().Where(m => m.TenantId == tenantId && m.IsActive &&
-                (m.Role == "LeadMechanic" || m.Role == "AutomotiveMechanic" || m.Role == "DetailingTechnician")).ToListAsync();
+            var allActiveMembers = await master.Memberships.AsNoTracking()
+                .Where(m => m.TenantId == tenantId && m.IsActive)
+                .ToListAsync();
+            var members = allActiveMembers
+                .Where(m => MechanicEligibilityService.IsEligibleWorkshopRole(m.Role))
+                .ToList();
+            string? targetBranchCode = null;
+            if (branchId.HasValue && !db.IsLegacyPrototypeTenantA)
+            {
+                targetBranchCode = await db.Branches.AsNoTracking()
+                    .Where(b => b.BranchId == branchId.Value)
+                    .Select(b => b.BranchCode)
+                    .FirstOrDefaultAsync();
+                if (!string.IsNullOrWhiteSpace(targetBranchCode))
+                {
+                    members = members.Where(m =>
+                    {
+                        string? code = TenantPermissions.ExtractBranchCode(m.Role);
+                        return string.IsNullOrWhiteSpace(code) || string.Equals(code, targetBranchCode, StringComparison.OrdinalIgnoreCase);
+                    }).ToList();
+                }
+            }
             var profiles = await db.Staff.AsNoTracking().ToListAsync();
 
             var activeTaskLoadsQuery = from ta in db.TaskAssignments.AsNoTracking()
@@ -508,10 +524,17 @@ public static class WorkforceEndpoints
             {
                 var p = profiles.FirstOrDefault(x => x.UserId == m.UserId);
                 string displayName = p?.DisplayName ?? m.DisplayName ?? "Staff profile required";
-                return (m.UserId, m.Role, DisplayName: displayName, HasLoginAccount: true, RequiresPin: !string.IsNullOrWhiteSpace(p?.PinHash));
+                string baseRole = TenantPermissions.ExtractBaseRole(m.Role);
+                return (m.UserId, Role: baseRole, DisplayName: displayName, HasLoginAccount: true, RequiresPin: !string.IsNullOrWhiteSpace(p?.PinHash));
             }).Concat(profiles
                 .Where(p => !memberIds.Contains(p.UserId) && !p.HasLoginAccount && p.IsActive && MechanicEligibilityService.IsEligibleWorkshopRole(p.Role))
-                .Select(p => (p.UserId, p.Role, p.DisplayName, HasLoginAccount: false, RequiresPin: !string.IsNullOrWhiteSpace(p.PinHash))));
+                .Where(p =>
+                {
+                    if (string.IsNullOrWhiteSpace(targetBranchCode)) return true;
+                    string? pBranch = TenantPermissions.ExtractBranchCode(p.Role);
+                    return string.IsNullOrWhiteSpace(pBranch) || string.Equals(pBranch, targetBranchCode, StringComparison.OrdinalIgnoreCase);
+                })
+                .Select(p => (p.UserId, Role: TenantPermissions.ExtractBaseRole(p.Role), p.DisplayName, HasLoginAccount: false, RequiresPin: !string.IsNullOrWhiteSpace(p.PinHash))));
 
             var list = combinedAssignees
                 .Where(m => !filterCategory.HasValue || MechanicEligibilityService.IsRoleCompatibleWithJob(

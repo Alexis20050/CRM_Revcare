@@ -9,7 +9,8 @@ public sealed record CreateAppointmentRequest(
     DateTime ScheduledStartUtc,
     DateTime? ScheduledEndUtc,
     string? AssignedAdvisor,
-    string? Notes);
+    string? Notes,
+    int? BranchId = null);
 
 public sealed record UpdateAppointmentRequest(
     string? Status,
@@ -17,7 +18,8 @@ public sealed record UpdateAppointmentRequest(
     DateTime? ScheduledEndUtc,
     string? ServiceSummary,
     string? AssignedAdvisor,
-    string? Notes);
+    string? Notes,
+    int? BranchId = null);
 
 public sealed record CustomerFollowUpRecord(
     Guid FollowUpId,
@@ -33,7 +35,8 @@ public sealed record CustomerFollowUpRecord(
     string? OutcomeNotes,
     DateTime? CompletedAtUtc,
     string RecordedBy,
-    DateTime CreatedAtUtc
+    DateTime CreatedAtUtc,
+    int? BranchId = null
 );
 
 public sealed record CreateFollowUpRequest(

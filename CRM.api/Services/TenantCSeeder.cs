@@ -141,9 +141,10 @@ internal static class TenantCSeeder
             ("Miguel Salazar", "DetailingTechnician", "8383")
         };
 
+        var existingDirsC = await db.Staff.Where(s => !s.HasLoginAccount).ToListAsync();
         foreach (var (displayName, baseRole, pin) in directoryRoster)
         {
-            var existingDir = await db.Staff.FirstOrDefaultAsync(s => s.DisplayName == displayName && !s.HasLoginAccount);
+            var existingDir = existingDirsC.FirstOrDefault(s => s.DisplayName == displayName);
             if (existingDir == null)
             {
                 string dirId = Guid.NewGuid().ToString();
@@ -191,7 +192,9 @@ internal static class TenantCSeeder
             && await db.Payments.CountAsync() >= 200
             && await db.BusinessActions.CountAsync() >= 200
             && await db.RetentionOutreaches.CountAsync() >= 200
-            && await db.Appointments.CountAsync() >= 200;
+            && await db.Appointments.CountAsync() >= 200
+            && await db.PromotionRedemptions.AnyAsync();
+        await BackfillMissingBranchOriginAsync(db);
         if (alreadySeeded)
             return;
 
@@ -211,18 +214,19 @@ internal static class TenantCSeeder
         var branchIds = branches.Select(b => b.BranchId).ToArray();
         if (branchIds.Length == 0) branchIds = [1];
 
-        var mainLead = await db.Staff.FirstAsync(s => s.DisplayName == "Victor Mendoza");
+        var allStaffC = await db.Staff.ToListAsync();
+        var mainLead = allStaffC.First(s => s.DisplayName == "Victor Mendoza");
         var branchMech = new Dictionary<int, TenantStaff>
         {
-            [1] = await db.Staff.FirstAsync(s => s.DisplayName == "Rafael Bautista"),
-            [2] = await db.Staff.FirstAsync(s => s.DisplayName == "Dominic Reyes"),
-            [3] = await db.Staff.FirstAsync(s => s.DisplayName == "Lorenzo Ramos")
+            [1] = allStaffC.First(s => s.DisplayName == "Rafael Bautista"),
+            [2] = allStaffC.First(s => s.DisplayName == "Dominic Reyes"),
+            [3] = allStaffC.First(s => s.DisplayName == "Lorenzo Ramos")
         };
         var branchDet = new Dictionary<int, TenantStaff>
         {
-            [1] = await db.Staff.FirstAsync(s => s.DisplayName == "Jericho Villanueva"),
-            [2] = await db.Staff.FirstAsync(s => s.DisplayName == "Tristan Aquino"),
-            [3] = await db.Staff.FirstAsync(s => s.DisplayName == "Enzo Tan")
+            [1] = allStaffC.First(s => s.DisplayName == "Jericho Villanueva"),
+            [2] = allStaffC.First(s => s.DisplayName == "Tristan Aquino"),
+            [3] = allStaffC.First(s => s.DisplayName == "Enzo Tan")
         };
         var branchAdvisorName = new Dictionary<int, string>
         {
@@ -262,6 +266,7 @@ internal static class TenantCSeeder
                 FullName = fullName,
                 ContactNumber = $"0918-{(300 + (i % 650)):D3}-{(1000 + ((i * 11) % 8999)):D4}",
                 Email = $"cust{i + 1}@tenantc.example.com",
+                BranchId = branchIds[i % branchIds.Length],
                 IsActive = true,
                 CreatedAt = now.AddDays(-daysAgo - 5)
             };
@@ -385,6 +390,7 @@ internal static class TenantCSeeder
                     var cancelReq = new JobCancellationRequest
                     {
                         JobOrderId = job.JobOrderId,
+                        BranchId = branchId,
                         RequestedAtUtc = created.AddHours(2),
                         RequestedBy = branchAdvisorName.GetValueOrDefault(branchId, "Elena Soriano"),
                         ReasonCategory = "Customer Request",
@@ -406,6 +412,7 @@ internal static class TenantCSeeder
                     {
                         CancellationRequestId = cancelReq.RequestId,
                         JobOrderId = job.JobOrderId,
+                        BranchId = branchId,
                         PaymentId = payment.PaymentId,
                         Amount = payAmt,
                         RefundMethod = "GCash",
@@ -516,6 +523,7 @@ internal static class TenantCSeeder
             {
                 CustomerId = cust.CustomerId,
                 VehicleId = veh.VehicleId,
+                BranchId = linkedJob?.BranchId ?? cust.BranchId ?? 1,
                 CustomerName = cust.FullName,
                 ContactNumber = cust.ContactNumber,
                 InquiryPlatform = platforms[i % platforms.Length],
@@ -538,6 +546,7 @@ internal static class TenantCSeeder
                     CustomerId = cust.CustomerId,
                     VehicleId = veh.VehicleId,
                     InquiryId = inq.InquiryId,
+                    BranchId = linkedJob?.BranchId ?? cust.BranchId ?? 1,
                     Status = linkedJob != null ? "Converted" : (approved ? "Approved" : "Draft"),
                     TotalAmount = linkedJob?.TotalEstimatedCost ?? (2500m + (i % 6) * 750m),
                     ApprovedAt = approved ? inqDate.AddHours(6) : null,
@@ -577,6 +586,7 @@ internal static class TenantCSeeder
             db.Feedbacks.Add(new Feedback
             {
                 JobOrderId = j.JobOrderId,
+                BranchId = j.BranchId ?? 1,
                 RatingScore = rating,
                 PositiveRemarks = rating >= 4 ? "Fast multi-branch service and transparent updates." : "Courteous branch reception team.",
                 AreasForImprovement = rating <= 3 ? "Provide earlier ETA updates during peak hours." : "",
@@ -597,6 +607,7 @@ internal static class TenantCSeeder
             {
                 CustomerId = j.CustomerId,
                 JobOrderId = j.JobOrderId,
+                BranchId = j.BranchId ?? 1,
                 ComplaintType = cat,
                 Description = $"Branch #{j.BranchId ?? 1} {cat} concern logged for Job #{j.JobOrderId}.",
                 ResolutionStatus = resolved ? "Resolved" : (i % 2 == 0 ? "Open" : "Investigating"),
@@ -664,11 +675,63 @@ internal static class TenantCSeeder
                     ValidFromUtc = now.AddDays(-20),
                     ValidToUtc = now.AddDays(60),
                     MaxUses = 250,
+                    TimesUsed = 0,
                     IsActive = true,
                     CreatedBy = "Gabriel Castillo",
                     CreatedAtUtc = now.AddDays(-20)
                 });
             }
+        }
+        await db.SaveChangesAsync();
+
+        // Seed real PromotionRedemptions linked to completed JobOrders and reconcile TimesUsed
+        var seededPromosC = await db.PromotionCampaigns.ToListAsync();
+        var completedJobsC = await db.JobOrders.AsNoTracking()
+            .Where(j => j.CustomerId.HasValue && (j.Status == "Completed" || j.Status == "Released"))
+            .OrderByDescending(j => j.CreatedAt)
+            .Take(25)
+            .ToListAsync();
+        if (completedJobsC.Count > 0 && seededPromosC.Count > 0)
+        {
+            var existingPairsC = (await db.PromotionRedemptions.AsNoTracking()
+                .Select(r => new { r.PromotionCampaignId, r.JobOrderId })
+                .ToListAsync())
+                .Select(x => (x.PromotionCampaignId, x.JobOrderId))
+                .ToHashSet();
+
+            int jobCursorC = 0;
+            foreach (var promo in seededPromosC.Where(p => p.IsActive))
+            {
+                int currentRedemptions = await db.PromotionRedemptions.CountAsync(r => r.PromotionCampaignId == promo.PromotionCampaignId);
+                for (int k = currentRedemptions; k < 3 && jobCursorC < completedJobsC.Count; k++)
+                {
+                    var j = completedJobsC[jobCursorC++];
+                    if (existingPairsC.Contains((promo.PromotionCampaignId, j.JobOrderId))) continue;
+                    decimal baseAmt = j.TotalEstimatedCost is > 0 ? j.TotalEstimatedCost.Value : 2500m;
+                    decimal disc = promo.DiscountType == "Percent"
+                        ? Math.Round(baseAmt * (promo.DiscountValue / 100m), 2)
+                        : Math.Min(baseAmt, promo.DiscountValue);
+                    db.PromotionRedemptions.Add(new PromotionRedemption
+                    {
+                        PromotionCampaignId = promo.PromotionCampaignId,
+                        JobOrderId = j.JobOrderId,
+                        CustomerId = j.CustomerId!.Value,
+                        BranchId = j.BranchId ?? 1,
+                        DiscountAmount = disc,
+                        AppliedBy = k % 2 == 0 ? "Elena Soriano" : "Gabriel Castillo",
+                        AppliedAtUtc = j.CreatedAt.AddHours(2)
+                    });
+                    existingPairsC.Add((promo.PromotionCampaignId, j.JobOrderId));
+                }
+            }
+            await db.SaveChangesAsync();
+
+            foreach (var promo in seededPromosC)
+            {
+                int exactCount = await db.PromotionRedemptions.CountAsync(r => r.PromotionCampaignId == promo.PromotionCampaignId);
+                if (promo.TimesUsed != exactCount) promo.TimesUsed = exactCount;
+            }
+            await db.SaveChangesAsync();
         }
 
         var segments = new[] { "90-Day Return Eligible", "Due for Follow-Up", "Low CSAT Recovery", "VIP Repeat", "Unconverted Inquiry" };
@@ -683,6 +746,7 @@ internal static class TenantCSeeder
             db.RetentionOutreaches.Add(new RetentionOutreach
             {
                 CustomerId = cust.CustomerId,
+                BranchId = branchId,
                 Segment = seg,
                 Channel = channels[i % channels.Length],
                 Problem = $"Follow-up triggered for {seg}.",
@@ -717,6 +781,7 @@ internal static class TenantCSeeder
                 CustomerId = cust.CustomerId,
                 VehicleId = veh.VehicleId,
                 ConvertedJobOrderId = convertedJobId,
+                BranchId = branchId,
                 CustomerNameSnapshot = cust.FullName,
                 VehicleDetailsSnapshot = $"{veh.PlateNumber} - {veh.Make} {veh.Model}".Trim(' ', '-'),
                 ServiceSummary = svc.Name,
@@ -768,6 +833,7 @@ internal static class TenantCSeeder
             {
                 OccurredAtUtc = j.CreatedAt.AddHours(2),
                 Actor = branchAdvisorName.GetValueOrDefault(j.BranchId ?? 1, "Elena Soriano"),
+                BranchId = j.BranchId ?? 1,
                 EntityType = "InsuranceClaim",
                 Action = "Created",
                 Changes = JsonSerializer.Serialize(createdClaim)
@@ -776,5 +842,64 @@ internal static class TenantCSeeder
         }
 
         await db.SaveChangesAsync();
+        await BackfillMissingBranchOriginAsync(db);
+    }
+
+    private static async Task BackfillMissingBranchOriginAsync(TenantCrmDbContext db)
+    {
+        if (db.IsLegacyPrototypeTenantA) return;
+        const string sql = @"
+            UPDATE c
+               SET c.BranchId = COALESCE(
+                   (SELECT TOP 1 j.BranchId FROM JobOrders j WHERE j.CustomerId = c.CustomerId AND j.BranchId IS NOT NULL ORDER BY j.JobOrderId DESC),
+                   ((c.CustomerId - 1) % 3) + 1)
+              FROM Customers c WHERE c.BranchId IS NULL;
+
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId, 1)
+              FROM JobCancellationRequests t LEFT JOIN JobOrders j ON j.JobOrderId = t.JobOrderId WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId, 1)
+              FROM Refunds t LEFT JOIN JobOrders j ON j.JobOrderId = t.JobOrderId WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId, 1)
+              FROM Feedbacks t LEFT JOIN JobOrders j ON j.JobOrderId = t.JobOrderId WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId, c.BranchId, 1)
+              FROM Complaints t
+              LEFT JOIN JobOrders j ON j.JobOrderId = t.JobOrderId
+              LEFT JOIN Customers c ON c.CustomerId = t.CustomerId
+              WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId, c.BranchId, 1)
+              FROM Inquiries t
+              LEFT JOIN JobOrders j ON j.JobOrderId = t.ConvertedJobOrderId
+              LEFT JOIN Customers c ON c.CustomerId = t.CustomerId
+              WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId, c.BranchId, 1)
+              FROM Estimates t
+              LEFT JOIN JobOrders j ON j.ApprovedEstimateId = t.EstimateId
+              LEFT JOIN Customers c ON c.CustomerId = t.CustomerId
+              WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId, 1)
+              FROM PromotionRedemptions t LEFT JOIN JobOrders j ON j.JobOrderId = t.JobOrderId WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId, 1)
+              FROM LoyaltyTransactions t LEFT JOIN JobOrders j ON j.JobOrderId = t.JobOrderId WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(j.BranchId,
+                   CASE WHEN t.AssignedAdvisor LIKE '%Camille%' OR t.AssignedAdvisor LIKE '%North%' THEN 2
+                        WHEN t.AssignedAdvisor LIKE '%Beatrice%' OR t.AssignedAdvisor LIKE '%South%' THEN 3
+                        ELSE NULL END,
+                   c.BranchId, 1)
+              FROM Appointments t
+              LEFT JOIN JobOrders j ON j.JobOrderId = t.ConvertedJobOrderId
+              LEFT JOIN Customers c ON c.CustomerId = t.CustomerId
+              WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = COALESCE(
+                   CASE WHEN t.ResponsibleStaff LIKE '%Camille%' OR t.CreatedBy LIKE '%Camille%' THEN 2
+                        WHEN t.ResponsibleStaff LIKE '%Beatrice%' OR t.CreatedBy LIKE '%Beatrice%' THEN 3
+                        ELSE NULL END,
+                   c.BranchId, 1)
+              FROM RetentionOutreaches t LEFT JOIN Customers c ON c.CustomerId = t.CustomerId WHERE t.BranchId IS NULL;
+            UPDATE t SET t.BranchId = CASE
+                   WHEN t.Actor IN ('Camille Navarro','Dominic Reyes','Tristan Aquino','c_north_advisor','c_north_mech','c_north_detailer') THEN 2
+                   WHEN t.Actor IN ('Beatrice Lim','Lorenzo Ramos','Enzo Tan','c_south_advisor','c_south_mech','c_south_detailer') THEN 3
+                   ELSE 1 END
+              FROM AuditEntries t WHERE t.BranchId IS NULL;";
+        await db.Database.ExecuteSqlRawAsync(sql);
     }
 }

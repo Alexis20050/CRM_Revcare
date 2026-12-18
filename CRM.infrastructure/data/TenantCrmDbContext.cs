@@ -5,6 +5,7 @@ namespace CRM.infrastructure.data;
 public partial class TenantCrmDbContext : DbContext
 {
     public string AuditActor { get; set; } = "Unattributed application";
+    public int? AuditBranchId { get; set; }
     public bool IsReviewOperation { get; set; }
     public Func<string, (bool Exists, bool IsActive, string Role)?>? StaffValidator { get; set; }
     public DbSet<TaskWork> TaskWork => Set<TaskWork>();
@@ -32,6 +33,13 @@ public partial class TenantCrmDbContext : DbContext
     public DbSet<RetentionOutreach> RetentionOutreaches => Set<RetentionOutreach>();
     public DbSet<PromotionCampaign> PromotionCampaigns => Set<PromotionCampaign>();
     public DbSet<Appointment> Appointments => Set<Appointment>();
+    public DbSet<LoyaltyAccount> LoyaltyAccounts => Set<LoyaltyAccount>();
+    public DbSet<LoyaltyTransaction> LoyaltyTransactions => Set<LoyaltyTransaction>();
+    public DbSet<PromotionRedemption> PromotionRedemptions => Set<PromotionRedemption>();
+    public DbSet<InsuranceClaim> InsuranceClaims => Set<InsuranceClaim>();
+    public DbSet<TermsPolicy> TermsPolicies => Set<TermsPolicy>();
+    public DbSet<TermsClause> TermsClauses => Set<TermsClause>();
+    public DbSet<JobOrderTermsAcceptance> JobOrderTermsAcceptances => Set<JobOrderTermsAcceptance>();
 
     private readonly string? _targetDatabaseName;
     public bool IsLegacyPrototypeTenantA => string.Equals(_targetDatabaseName, "RevCare_TenantA", StringComparison.OrdinalIgnoreCase);
@@ -78,6 +86,12 @@ public partial class TenantCrmDbContext : DbContext
         });
         if (!IsLegacyPrototypeTenantA)
         {
+            builder.Entity<TenantBranch>(entity =>
+            {
+                entity.Property(x => x.ManagerUserId).HasMaxLength(450);
+                entity.HasOne<TenantStaff>().WithMany().HasForeignKey(x => x.ManagerUserId).OnDelete(DeleteBehavior.Restrict);
+            });
+
             builder.Entity<JobOrder>(entity =>
             {
                 entity.HasOne(x => x.Vehicle).WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
@@ -93,6 +107,34 @@ public partial class TenantCrmDbContext : DbContext
                 entity.Property(x => x.PaymentPurpose).HasMaxLength(50).HasDefaultValue("Unknown");
                 entity.Property(x => x.PayerType).HasMaxLength(50).HasDefaultValue("Unknown");
             });
+
+            if (UseLegacyCatalogTables)
+            {
+                builder.Entity<Customer>().Ignore(x => x.FirstName);
+                builder.Entity<Customer>().Ignore(x => x.LastName);
+                builder.Entity<Customer>().Ignore(x => x.BranchId);
+                builder.Entity<Inquiry>().Ignore(x => x.BranchId);
+                builder.Entity<Complaint>().Ignore(x => x.BranchId);
+                builder.Entity<Feedback>().Ignore(x => x.BranchId);
+                builder.Entity<AuditEntry>().Ignore(x => x.BranchId);
+            }
+            else
+            {
+                builder.Entity<Customer>(entity =>
+                {
+                    entity.Ignore(x => x.FullName);
+                    entity.Property(x => x.FirstName).HasMaxLength(100).IsRequired();
+                    entity.Property(x => x.LastName).HasMaxLength(100).IsRequired();
+                    entity.HasIndex(x => new { x.LastName, x.FirstName });
+                    entity.HasIndex(x => x.BranchId);
+                });
+                builder.Entity<TenantStaff>().Ignore(x => x.DisplayName);
+                builder.Entity<Inquiry>().HasIndex(x => x.BranchId);
+                builder.Entity<Complaint>().HasIndex(x => x.BranchId);
+                builder.Entity<Feedback>().HasIndex(x => x.BranchId);
+                builder.Entity<AuditEntry>().HasIndex(x => x.BranchId);
+            }
+            builder.Entity<Appointment>().HasIndex(x => x.BranchId);
 
             builder.Entity<JobTask>(entity =>
             {
@@ -113,6 +155,8 @@ public partial class TenantCrmDbContext : DbContext
                 entity.Property(x => x.Status).HasMaxLength(30).IsRequired().HasDefaultValue("Planned");
                 entity.Property(x => x.ActualOutcome).HasMaxLength(1000);
                 entity.Property(x => x.CreatedBy).HasMaxLength(150);
+                entity.Property(x => x.ReviewedBy).HasMaxLength(150);
+                entity.Property(x => x.ReviewNotes).HasMaxLength(500);
                 entity.HasIndex(x => x.CreatedAtUtc);
                 entity.HasIndex(x => x.Status);
             });
@@ -132,8 +176,11 @@ public partial class TenantCrmDbContext : DbContext
                 entity.Property(x => x.ResponsibleStaff).HasMaxLength(150);
                 entity.Property(x => x.CreatedBy).HasMaxLength(150);
                 entity.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<PromotionCampaign>().WithMany().HasForeignKey(x => x.PromotionCampaignId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasIndex(x => x.CustomerId);
+                entity.HasIndex(x => x.PromotionCampaignId);
                 entity.HasIndex(x => x.CreatedAtUtc);
+                entity.HasIndex(x => x.BranchId);
             });
 
             builder.Entity<PromotionCampaign>(entity =>
@@ -148,10 +195,105 @@ public partial class TenantCrmDbContext : DbContext
                 entity.Property(x => x.TargetReason).HasMaxLength(500);
                 entity.Property(x => x.CreatedBy).HasMaxLength(150);
                 entity.HasIndex(x => x.Code).IsUnique();
+                entity.HasIndex(x => x.BranchId);
+            });
+
+            builder.Entity<LoyaltyAccount>(entity =>
+            {
+                entity.HasKey(x => x.LoyaltyAccountId);
+                entity.Property(x => x.LoyaltyAccountId).ValueGeneratedOnAdd().UseIdentityColumn();
+                entity.Property(x => x.Tier).HasMaxLength(30).IsRequired().HasDefaultValue("Bronze");
+                entity.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(x => x.CustomerId).IsUnique();
+            });
+
+            builder.Entity<LoyaltyTransaction>(entity =>
+            {
+                entity.HasKey(x => x.LoyaltyTransactionId);
+                entity.Property(x => x.LoyaltyTransactionId).ValueGeneratedOnAdd().UseIdentityColumn();
+                entity.Property(x => x.TransactionType).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+                entity.Property(x => x.CreatedBy).HasMaxLength(150);
+                entity.HasOne(x => x.LoyaltyAccount).WithMany().HasForeignKey(x => x.LoyaltyAccountId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<JobOrder>().WithMany().HasForeignKey(x => x.JobOrderId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(x => x.LoyaltyAccountId);
+                entity.HasIndex(x => x.CreatedAtUtc);
+                entity.HasIndex(x => x.BranchId);
+            });
+
+            builder.Entity<PromotionRedemption>(entity =>
+            {
+                entity.HasKey(x => x.RedemptionId);
+                entity.Property(x => x.RedemptionId).ValueGeneratedOnAdd().UseIdentityColumn();
+                entity.Property(x => x.DiscountAmount).HasPrecision(18, 2);
+                entity.Property(x => x.AppliedBy).HasMaxLength(150);
+                entity.HasOne(x => x.PromotionCampaign).WithMany().HasForeignKey(x => x.PromotionCampaignId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<JobOrder>().WithMany().HasForeignKey(x => x.JobOrderId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(x => x.JobOrderId);
+                entity.HasIndex(x => x.PromotionCampaignId);
+                entity.HasIndex(x => x.BranchId);
+            });
+
+            builder.Entity<InsuranceClaim>(entity =>
+            {
+                entity.HasKey(x => x.ClaimId);
+                entity.Property(x => x.ClaimId).ValueGeneratedOnAdd().UseIdentityColumn();
+                entity.Property(x => x.ClaimReference).HasMaxLength(64).IsRequired();
+                entity.Property(x => x.ProviderName).HasMaxLength(150).IsRequired();
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired().HasDefaultValue("Pending");
+                entity.Property(x => x.RequestedCoverage).HasPrecision(18, 2);
+                entity.Property(x => x.ApprovedCoverage).HasPrecision(18, 2);
+                entity.Property(x => x.CustomerResponsibility).HasPrecision(18, 2);
+                entity.Property(x => x.InsurerResponsibility).HasPrecision(18, 2);
+                entity.Property(x => x.Notes).HasMaxLength(1000);
+                entity.Property(x => x.CreatedBy).HasMaxLength(150);
+                entity.Property(x => x.ReviewedBy).HasMaxLength(150);
+                entity.HasOne<JobOrder>().WithMany().HasForeignKey(x => x.JobOrderId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(x => x.ClaimReference).IsUnique();
+                entity.HasIndex(x => x.JobOrderId);
+                entity.HasIndex(x => x.BranchId);
+            });
+
+            builder.Entity<TermsPolicy>(entity =>
+            {
+                entity.HasKey(x => x.TermsPolicyId);
+                entity.Property(x => x.TermsPolicyId).ValueGeneratedOnAdd().UseIdentityColumn();
+                entity.Property(x => x.Version).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.PublishedBy).HasMaxLength(150);
+                entity.HasIndex(x => x.Version).IsUnique();
+            });
+
+            builder.Entity<TermsClause>(entity =>
+            {
+                entity.HasKey(x => x.ClauseId);
+                entity.Property(x => x.ClauseId).ValueGeneratedOnAdd().UseIdentityColumn();
+                entity.Property(x => x.ClauseText).HasMaxLength(1000).IsRequired();
+                entity.HasOne(x => x.TermsPolicy).WithMany(p => p.Clauses).HasForeignKey(x => x.TermsPolicyId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasIndex(x => new { x.TermsPolicyId, x.SortOrder });
+            });
+
+            builder.Entity<JobOrderTermsAcceptance>(entity =>
+            {
+                entity.HasKey(x => x.AcceptanceId);
+                entity.Property(x => x.AcceptanceId).ValueGeneratedOnAdd().UseIdentityColumn();
+                entity.Property(x => x.AcceptedByName).HasMaxLength(150);
+                entity.Property(x => x.Channel).HasMaxLength(60);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.RecordedBy).HasMaxLength(150);
+                entity.HasOne<JobOrder>().WithMany().HasForeignKey(x => x.JobOrderId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(x => x.TermsPolicy).WithMany().HasForeignKey(x => x.TermsPolicyId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(x => x.JobOrderId);
             });
         }
         else
         {
+            builder.Entity<TenantBranch>(entity =>
+            {
+                entity.Ignore(x => x.ManagerUserId);
+            });
+
             builder.Entity<JobOrder>(entity =>
             {
                 entity.Ignore(x => x.Vehicle);
@@ -186,6 +328,28 @@ public partial class TenantCrmDbContext : DbContext
                 entity.Ignore(x => x.StandardHours);
             });
 
+            builder.Entity<Customer>(entity =>
+            {
+                entity.Ignore(x => x.BranchId);
+                if (UseLegacyCatalogTables)
+                {
+                    entity.Ignore(x => x.FirstName);
+                    entity.Ignore(x => x.LastName);
+                }
+                else
+                {
+                    entity.Ignore(x => x.FullName);
+                    entity.Property(x => x.FirstName).HasMaxLength(100).IsRequired();
+                    entity.Property(x => x.LastName).HasMaxLength(100).IsRequired();
+                }
+            });
+            if (!UseLegacyCatalogTables)
+                builder.Entity<TenantStaff>().Ignore(x => x.DisplayName);
+            builder.Entity<Inquiry>().Ignore(x => x.BranchId);
+            builder.Entity<Complaint>().Ignore(x => x.BranchId);
+            builder.Entity<Feedback>().Ignore(x => x.BranchId);
+            builder.Entity<AuditEntry>().Ignore(x => x.BranchId);
+
             builder.Ignore<Vehicle>();
             builder.Ignore<Estimate>();
             builder.Ignore<EstimateLine>();
@@ -194,7 +358,15 @@ public partial class TenantCrmDbContext : DbContext
             builder.Ignore<BusinessAction>();
             builder.Ignore<RetentionOutreach>();
             builder.Ignore<PromotionCampaign>();
-            builder.Ignore<Appointment>();
+            if (UseLegacyCatalogTables)
+                builder.Ignore<Appointment>();
+            builder.Ignore<LoyaltyAccount>();
+            builder.Ignore<LoyaltyTransaction>();
+            builder.Ignore<PromotionRedemption>();
+            builder.Ignore<InsuranceClaim>();
+            builder.Ignore<TermsPolicy>();
+            builder.Ignore<TermsClause>();
+            builder.Ignore<JobOrderTermsAcceptance>();
         }
 
         builder.Entity<Inquiry>(entity =>
@@ -227,10 +399,22 @@ public partial class TenantCrmDbContext : DbContext
             entity.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.Vehicle).WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => x.EstimateNumber).IsUnique();
-            if (IsLegacyPrototypeTenantA)
-                entity.Ignore(x => x.InquiryId);
+            if (IsLegacyPrototypeTenantA || UseLegacyCatalogTables)
+            {
+                entity.Ignore(x => x.BranchId);
+            }
             else
+            {
+                entity.HasIndex(x => x.BranchId);
+            }
+            if (IsLegacyPrototypeTenantA)
+            {
+                entity.Ignore(x => x.InquiryId);
+            }
+            else
+            {
                 entity.HasIndex(x => x.InquiryId);
+            }
         });
 
         builder.Entity<EstimateLine>(entity =>
@@ -262,6 +446,10 @@ public partial class TenantCrmDbContext : DbContext
             entity.HasOne(x => x.JobOrder).WithMany().HasForeignKey(x => x.JobOrderId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => x.JobOrderId);
             entity.HasIndex(x => x.Status);
+            if (IsLegacyPrototypeTenantA || UseLegacyCatalogTables)
+                entity.Ignore(x => x.BranchId);
+            else
+                entity.HasIndex(x => x.BranchId);
         });
 
         builder.Entity<Refund>(entity =>
@@ -278,6 +466,10 @@ public partial class TenantCrmDbContext : DbContext
             entity.HasOne(x => x.Payment).WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.CancellationRequest).WithMany(x => x.Refunds).HasForeignKey(x => x.CancellationRequestId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => x.JobOrderId);
+            if (IsLegacyPrototypeTenantA || UseLegacyCatalogTables)
+                entity.Ignore(x => x.BranchId);
+            else
+                entity.HasIndex(x => x.BranchId);
         });
 
         builder.Entity<TaskWork>().HasKey(x => x.JobTaskId);
@@ -381,15 +573,4 @@ public sealed class TenantDatabaseIdentity
 {
     public int Id { get; set; } = 1;
     public string TenantId { get; set; } = "tenant-a";
-}
-
-public sealed class TenantBranch
-{
-    public int BranchId { get; set; }
-    public string BranchCode { get; set; } = "MAIN";
-    public string BranchName { get; set; } = "Main Branch";
-    public string? Address { get; set; }
-    public string? ContactNumber { get; set; }
-    public bool IsActive { get; set; } = true;
-    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }

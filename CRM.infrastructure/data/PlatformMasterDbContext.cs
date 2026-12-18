@@ -16,6 +16,7 @@ public sealed class PlatformMasterDbContext(DbContextOptions<PlatformMasterDbCon
     public DbSet<SubscriptionPlan> SubscriptionPlans => Set<SubscriptionPlan>();
     public DbSet<TenantSubscription> Subscriptions => Set<TenantSubscription>();
     public DbSet<SubscriptionAuditEntry> SubscriptionAudits => Set<SubscriptionAuditEntry>();
+    public DbSet<SubscriptionPayment> SubscriptionPayments => Set<SubscriptionPayment>();
     public DbSet<FeatureDefinition> Features => Set<FeatureDefinition>();
     public DbSet<TenantFeatureEntitlement> FeatureEntitlements => Set<TenantFeatureEntitlement>();
     public DbSet<PlatformSystemSetting> SystemSettings => Set<PlatformSystemSetting>();
@@ -47,7 +48,9 @@ public sealed class PlatformMasterDbContext(DbContextOptions<PlatformMasterDbCon
             e.Property(x => x.TenantId).HasMaxLength(50);
             e.Property(x => x.UserId).HasMaxLength(450);
             e.Property(x => x.Role).HasMaxLength(50).IsRequired();
-            e.Property(x => x.DisplayName).HasMaxLength(200).IsRequired().HasDefaultValue("");
+            e.Property(x => x.FirstName).HasMaxLength(80).IsRequired().HasDefaultValue("");
+            e.Property(x => x.LastName).HasMaxLength(80).IsRequired().HasDefaultValue("");
+            e.Ignore(x => x.DisplayName);
             e.Property(x => x.ProfileProvisioningStatus).HasMaxLength(50).IsRequired().HasDefaultValue("Synced");
             e.Property(x => x.ProvisioningFailureReason).HasMaxLength(500);
             e.Property(x => x.IsActive).HasDefaultValue(true);
@@ -93,6 +96,23 @@ public sealed class PlatformMasterDbContext(DbContextOptions<PlatformMasterDbCon
             e.HasIndex(x => new { x.TenantId, x.OccurredAtUtc });
         });
 
+        builder.Entity<SubscriptionPayment>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TenantId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.PlanId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.BillingCycle).HasMaxLength(20).IsRequired().HasDefaultValue("Monthly");
+            e.Property(x => x.AmountPaid).HasPrecision(18, 2).IsRequired();
+            e.Property(x => x.PaymentMethod).HasMaxLength(40).IsRequired().HasDefaultValue("Bank Transfer");
+            e.Property(x => x.ReferenceNo).HasMaxLength(80).IsRequired().HasDefaultValue("");
+            e.Property(x => x.PaidAtUtc).IsRequired();
+            e.Property(x => x.RecordedBy).HasMaxLength(100).IsRequired().HasDefaultValue("SuperAdmin");
+            e.Property(x => x.Notes).HasMaxLength(400).IsRequired().HasDefaultValue("");
+            e.HasOne<TenantRegistration>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<SubscriptionPlan>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.TenantId, x.PaidAtUtc });
+        });
+
         builder.Entity<SubscriptionPlan>(e =>
         {
             e.HasKey(x => x.PlanId);
@@ -103,6 +123,8 @@ public sealed class PlatformMasterDbContext(DbContextOptions<PlatformMasterDbCon
             e.Property(x => x.AllowsBI).HasDefaultValue(false);
             e.Property(x => x.AllowsBranching).HasDefaultValue(false);
             e.Property(x => x.MaxBranches).HasDefaultValue(1);
+            e.Property(x => x.MonthlyPrice).HasPrecision(18, 2).HasDefaultValue(0m);
+            e.Property(x => x.AnnualPrice).HasPrecision(18, 2).HasDefaultValue(0m);
             e.Property(x => x.IsActive).HasDefaultValue(true);
             e.Property(x => x.CreatedAtUtc).IsRequired();
         });
@@ -113,6 +135,8 @@ public sealed class PlatformMasterDbContext(DbContextOptions<PlatformMasterDbCon
             e.Property(x => x.TenantId).HasMaxLength(50).IsRequired();
             e.Property(x => x.PlanId).HasMaxLength(50).IsRequired();
             e.Property(x => x.Status).HasMaxLength(50).IsRequired().HasDefaultValue("Active");
+            e.Property(x => x.BillingCycle).HasMaxLength(20).IsRequired().HasDefaultValue("Monthly");
+            e.Property(x => x.PriceAmount).HasPrecision(18, 2).HasDefaultValue(0m);
             e.Property(x => x.AutoRenew).HasDefaultValue(true);
             e.Property(x => x.UpdatedBy).HasMaxLength(100).IsRequired().HasDefaultValue("");
             e.Property(x => x.StartDateUtc).IsRequired();
@@ -133,6 +157,23 @@ public sealed class PlatformMasterDbContext(DbContextOptions<PlatformMasterDbCon
             e.Property(x => x.Reason).HasMaxLength(500).IsRequired().HasDefaultValue("");
             e.Property(x => x.OccurredAtUtc).IsRequired();
             e.HasIndex(x => new { x.TenantId, x.OccurredAtUtc });
+        });
+
+        builder.Entity<SubscriptionPayment>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TenantId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.PlanId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.BillingCycle).HasMaxLength(20).IsRequired().HasDefaultValue("Monthly");
+            e.Property(x => x.AmountPaid).HasPrecision(18, 2).IsRequired();
+            e.Property(x => x.PaymentMethod).HasMaxLength(40).IsRequired().HasDefaultValue("Bank Transfer");
+            e.Property(x => x.ReferenceNo).HasMaxLength(80).IsRequired().HasDefaultValue("");
+            e.Property(x => x.PaidAtUtc).IsRequired();
+            e.Property(x => x.RecordedBy).HasMaxLength(100).IsRequired().HasDefaultValue("SuperAdmin");
+            e.Property(x => x.Notes).HasMaxLength(400).IsRequired().HasDefaultValue("");
+            e.HasOne<TenantRegistration>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<SubscriptionPlan>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.TenantId, x.PaidAtUtc });
         });
 
         builder.Entity<FeatureDefinition>(e =>
@@ -163,155 +204,10 @@ public sealed class PlatformMasterDbContext(DbContextOptions<PlatformMasterDbCon
         {
             e.HasKey(x => x.SettingKey);
             e.Property(x => x.SettingKey).HasMaxLength(80);
-            e.Property(x => x.SettingValue).HasMaxLength(1000).IsRequired().HasDefaultValue("");
+            e.Property(x => x.SettingValue).IsRequired().HasDefaultValue("");
             e.Property(x => x.Description).HasMaxLength(400).IsRequired().HasDefaultValue("");
             e.Property(x => x.UpdatedBy).HasMaxLength(100).IsRequired().HasDefaultValue("");
             e.Property(x => x.UpdatedAtUtc).IsRequired();
         });
     }
-}
-
-public sealed class TenantRegistration
-{
-    public string TenantId { get; set; } = "tenant-a";
-    public string DisplayName { get; set; } = "RevCare Auto Hub";
-    public string CompanyCode { get; set; } = "REVC-A";
-    public string ConnectionKey { get; set; } = "TenantA";
-    public string ServerName { get; set; } = @"(localdb)\MSSQLLocalDB";
-    public string DatabaseName { get; set; } = "RevCare_TenantA";
-    public string CurrentPlanId { get; set; } = "PlanA";
-    public string Status { get; set; } = "Ready"; // "Ready", "Provisioning", "Suspended"
-    public bool IsActive { get; set; } = true;
-    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
-    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-public sealed class TenantMembership
-{
-    [System.ComponentModel.DataAnnotations.Timestamp]
-    public byte[] RowVersion { get; set; } = [];
-    public string TenantId { get; set; } = "tenant-a";
-    public string UserId { get; set; } = "";
-    public string Role { get; set; } = "OwnerManager";
-    public string DisplayName { get; set; } = "";
-    public string ProfileProvisioningStatus { get; set; } = "Synced"; // "Synced", "Pending", "Failed"
-    public string? ProvisioningFailureReason { get; set; }
-    public bool IsActive { get; set; } = true;
-    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
-    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-public sealed class StaffAccessAudit
-{
-    public long Id { get; set; }
-    public string TenantId { get; set; } = "tenant-a";
-    public string UserId { get; set; } = "";
-    public string Actor { get; set; } = "";
-    public string Change { get; set; } = "";
-    public DateTime OccurredAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-public sealed class ModuleDefinition
-{
-    public string ModuleId { get; set; } = "";
-    public string DisplayName { get; set; } = "";
-    public string Description { get; set; } = "";
-    public bool IsImplemented { get; set; }
-    public string RequiredDependencies { get; set; } = ""; // Comma-delimited list of parent ModuleIds
-}
-
-public sealed class TenantModuleEntitlement
-{
-    public int Id { get; set; }
-    public string TenantId { get; set; } = "";
-    public string ModuleId { get; set; } = "";
-    public bool IsEnabled { get; set; }
-    public string Reason { get; set; } = "";
-    public string UpdatedBy { get; set; } = "";
-    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
-
-    [System.ComponentModel.DataAnnotations.Timestamp]
-    public byte[] RowVersion { get; set; } = [];
-}
-
-public sealed class ModuleAuditEntry
-{
-    public long Id { get; set; }
-    public string TenantId { get; set; } = "";
-    public string ModuleId { get; set; } = "";
-    public string Actor { get; set; } = "";
-    public string Action { get; set; } = ""; // "Enabled", "Disabled"
-    public string Reason { get; set; } = "";
-    public DateTime OccurredAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-public sealed class SubscriptionPlan
-{
-    public string PlanId { get; set; } = "";
-    public string PlanName { get; set; } = "";
-    public string Description { get; set; } = "";
-    public string IncludedModules { get; set; } = "";
-    public bool AllowsBI { get; set; }
-    public bool AllowsBranching { get; set; }
-    public int MaxBranches { get; set; } = 1;
-    public bool IsActive { get; set; } = true;
-    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-public sealed class TenantSubscription
-{
-    public int Id { get; set; }
-    public string TenantId { get; set; } = "";
-    public string PlanId { get; set; } = "";
-    public string Status { get; set; } = "Active"; // "Active", "Suspended", "Expired", "Cancelled"
-    public DateTime StartDateUtc { get; set; } = DateTime.UtcNow;
-    public DateTime? EndDateUtc { get; set; }
-    public bool AutoRenew { get; set; } = true;
-    public string UpdatedBy { get; set; } = "";
-    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
-
-    [System.ComponentModel.DataAnnotations.Timestamp]
-    public byte[] RowVersion { get; set; } = [];
-}
-
-public sealed class SubscriptionAuditEntry
-{
-    public long Id { get; set; }
-    public string TenantId { get; set; } = "";
-    public string PlanId { get; set; } = "";
-    public string Actor { get; set; } = "";
-    public string Action { get; set; } = ""; // "Created", "Upgraded", "Downgraded", "Suspended", "Reactivated"
-    public string Reason { get; set; } = "";
-    public DateTime OccurredAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-public sealed class FeatureDefinition
-{
-    public string FeatureKey { get; set; } = "";
-    public string ModuleId { get; set; } = "";
-    public string DisplayName { get; set; } = "";
-    public string Description { get; set; } = "";
-}
-
-public sealed class TenantFeatureEntitlement
-{
-    public int Id { get; set; }
-    public string TenantId { get; set; } = "";
-    public string FeatureKey { get; set; } = "";
-    public bool IsEnabled { get; set; } = true;
-    public string Reason { get; set; } = "";
-    public string UpdatedBy { get; set; } = "";
-    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
-
-    [System.ComponentModel.DataAnnotations.Timestamp]
-    public byte[] RowVersion { get; set; } = [];
-}
-
-public sealed class PlatformSystemSetting
-{
-    public string SettingKey { get; set; } = "";
-    public string SettingValue { get; set; } = "";
-    public string Description { get; set; } = "";
-    public string UpdatedBy { get; set; } = "";
-    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
 }

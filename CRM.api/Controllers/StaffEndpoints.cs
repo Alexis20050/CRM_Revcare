@@ -23,7 +23,8 @@ public static class StaffEndpoints
                                      m.UserId,
                                      u.UserName,
                                      m.Role,
-                                     m.DisplayName,
+                                     m.FirstName,
+                                     m.LastName,
                                      m.ProfileProvisioningStatus,
                                      m.ProvisioningFailureReason,
                                      m.IsActive,
@@ -39,14 +40,26 @@ public static class StaffEndpoints
             var result = members.Select(m =>
             {
                 var p = profiles?.FirstOrDefault(x => x.UserId == m.UserId);
+                string memberDisplay = $"{m.FirstName} {m.LastName}".Trim();
+                string resolvedDisplay = !string.IsNullOrWhiteSpace(p?.DisplayName)
+                    ? p!.DisplayName
+                    : (string.IsNullOrWhiteSpace(memberDisplay) ? m.UserName ?? "" : memberDisplay);
+                var (fn, ln, dn) = ResolveStaffName(
+                    !string.IsNullOrWhiteSpace(p?.FirstName) ? p!.FirstName : m.FirstName,
+                    !string.IsNullOrWhiteSpace(p?.LastName) ? p!.LastName : m.LastName,
+                    resolvedDisplay);
                 return new
                 {
                     m.UserId,
                     m.UserName,
                     m.Role,
+                    BaseRole = TenantPermissions.ExtractBaseRole(m.Role),
+                    BranchCode = TenantPermissions.ExtractBranchCode(m.Role) ?? "",
                     m.IsActive,
                     m.RowVersion,
-                    DisplayName = p?.DisplayName ?? (string.IsNullOrWhiteSpace(m.DisplayName) ? m.UserName : m.DisplayName),
+                    FirstName = fn,
+                    LastName = ln,
+                    DisplayName = dn,
                     HasLoginAccount = true,
                     HasPin = !string.IsNullOrWhiteSpace(p?.PinHash),
                     ProfileProvisioningStatus = m.ProfileProvisioningStatus,
@@ -59,14 +72,19 @@ public static class StaffEndpoints
                 var memberIds = members.Select(m => m.UserId).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var dir in profiles.Where(p => !memberIds.Contains(p.UserId) && !p.HasLoginAccount))
                 {
+                    var (fn, ln, dn) = ResolveStaffName(dir.FirstName, dir.LastName, dir.DisplayName);
                     result.Add(new
                     {
                         dir.UserId,
-                        UserName = "(Directory Only — Shared Bay)",
+                        UserName = (string?)"(Directory Only — Shared Bay)",
                         dir.Role,
+                        BaseRole = TenantPermissions.ExtractBaseRole(dir.Role),
+                        BranchCode = TenantPermissions.ExtractBranchCode(dir.Role) ?? "",
                         dir.IsActive,
                         dir.RowVersion,
-                        dir.DisplayName,
+                        FirstName = fn,
+                        LastName = ln,
+                        DisplayName = dn,
                         HasLoginAccount = false,
                         HasPin = !string.IsNullOrWhiteSpace(dir.PinHash),
                         ProfileProvisioningStatus = "Directory",
@@ -84,18 +102,26 @@ public static class StaffEndpoints
             string tenantId = actor.FindFirstValue("tenant_id") ?? "";
             string actorName = actor.FindFirstValue(ClaimTypes.Name) ?? actor.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Unknown";
 
-            if (string.Equals(request.Role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+            string baseRole = TenantPermissions.ExtractBaseRole(request.Role);
+            if (string.Equals(baseRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
                 return Results.BadRequest(new { error = "Tenant administrator cannot create a SuperAdmin account." });
 
-            if (!TenantPermissions.Roles.Contains(request.Role) || string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Length > 150)
+            var (staffFirstName, staffLastName, staffDisplayName) = ResolveStaffName(request.FirstName, request.LastName, request.DisplayName);
+            if (!TenantPermissions.Roles.Contains(baseRole) || string.IsNullOrWhiteSpace(staffDisplayName) || staffDisplayName.Length > 150)
                 return Results.BadRequest(new { error = "Choose a valid tenant role and enter a staff name (up to 150 characters)." });
 
             if (!string.IsNullOrWhiteSpace(request.Pin) && !BayPinHelper.IsValidPinFormat(request.Pin))
                 return Results.BadRequest(new { error = "Bay PIN must be 4 to 6 numeric digits." });
 
+            var targetDbForBranch = tenantContext.Database;
+            string? explicitBranch = request.BranchCode ?? TenantPermissions.ExtractBranchCode(request.Role);
+            var (branchOk, effectiveRole, branchErr) = await ResolveScopedStaffRoleAsync(baseRole, explicitBranch, null, targetDbForBranch);
+            if (!branchOk)
+                return Results.BadRequest(new { error = branchErr });
+
             if (!request.CreateLoginAccount)
             {
-                if (!CRM.infrastructure.services.MechanicEligibilityService.IsEligibleWorkshopRole(request.Role))
+                if (!CRM.infrastructure.services.MechanicEligibilityService.IsEligibleWorkshopRole(baseRole))
                     return Results.BadRequest(new { error = "Directory-only profiles are supported for workshop technician roles (Lead Mechanic, Automotive Mechanic, Detailing Technician)." });
 
                 var targetDb = tenantContext.Database;
@@ -107,8 +133,10 @@ public static class StaffEndpoints
                 targetDb.Staff.Add(new TenantStaff
                 {
                     UserId = dirId,
-                    DisplayName = request.DisplayName.Trim(),
-                    Role = request.Role,
+                    FirstName = staffFirstName,
+                    LastName = staffLastName,
+                    DisplayName = staffDisplayName,
+                    Role = effectiveRole,
                     IsActive = true,
                     HasLoginAccount = false,
                     PinHash = pinHash
@@ -120,7 +148,7 @@ public static class StaffEndpoints
                     TenantId = tenantId,
                     UserId = dirId,
                     Actor = actorName,
-                    Change = $"Created directory-only workshop technician {request.DisplayName.Trim()} ({request.Role})",
+                    Change = $"Created directory-only workshop technician {staffDisplayName} ({effectiveRole})",
                     OccurredAtUtc = DateTime.UtcNow
                 });
                 await master.SaveChangesAsync();
@@ -129,8 +157,12 @@ public static class StaffEndpoints
                 {
                     Id = dirId,
                     UserName = "(Directory Only — Shared Bay)",
-                    request.Role,
-                    DisplayName = request.DisplayName.Trim(),
+                    Role = effectiveRole,
+                    BaseRole = baseRole,
+                    BranchCode = TenantPermissions.ExtractBranchCode(effectiveRole) ?? "",
+                    FirstName = staffFirstName,
+                    LastName = staffLastName,
+                    DisplayName = staffDisplayName,
                     HasLoginAccount = false,
                     HasPin = pinHash != null,
                     ProfileProvisioningStatus = "Directory",
@@ -142,7 +174,7 @@ public static class StaffEndpoints
                 return Results.BadRequest(new { error = "Username and initial password are required." });
 
             // Safeguard: restrict OwnerManager grants to explicit authorization
-            if (request.Role == "OwnerManager" && !request.AllowOwnerGrant)
+            if (baseRole == "OwnerManager" && !request.AllowOwnerGrant)
                 return Results.BadRequest(new { error = "Assigning OwnerManager role requires explicit owner-grant confirmation." });
 
             var existingUser = await users.FindByNameAsync(request.Username.Trim());
@@ -171,8 +203,10 @@ public static class StaffEndpoints
             {
                 UserId = user.Id,
                 TenantId = tenantId,
-                Role = request.Role,
-                DisplayName = request.DisplayName.Trim(),
+                Role = effectiveRole,
+                FirstName = staffFirstName,
+                LastName = staffLastName,
+                DisplayName = staffDisplayName,
                 ProfileProvisioningStatus = profileStatus,
                 ProvisioningFailureReason = failureReason,
                 IsActive = true,
@@ -189,7 +223,7 @@ public static class StaffEndpoints
                     TenantId = tenantId,
                     UserId = user.Id,
                     Actor = actorName,
-                    Change = $"Created staff {request.DisplayName} ({request.Role}) - Profile: {profileStatus}",
+                    Change = $"Created staff {staffDisplayName} ({effectiveRole}) - Profile: {profileStatus}",
                     OccurredAtUtc = now
                 });
                 await master.SaveChangesAsync();
@@ -205,11 +239,13 @@ public static class StaffEndpoints
                         db.Staff.Add(new TenantStaff
                         {
                             UserId = user.Id,
-                            DisplayName = request.DisplayName.Trim(),
-                            Role = request.Role,
+                            FirstName = staffFirstName,
+                            LastName = staffLastName,
+                            DisplayName = staffDisplayName,
+                            Role = effectiveRole,
                             IsActive = true,
                             HasLoginAccount = true,
-                            PinHash = !string.IsNullOrWhiteSpace(request.Pin) && CRM.infrastructure.services.MechanicEligibilityService.IsEligibleWorkshopRole(request.Role)
+                            PinHash = !string.IsNullOrWhiteSpace(request.Pin) && CRM.infrastructure.services.MechanicEligibilityService.IsEligibleWorkshopRole(baseRole)
                                 ? BayPinHelper.HashPin(user.Id, request.Pin)
                                 : null
                         });
@@ -229,8 +265,12 @@ public static class StaffEndpoints
             {
                 user.Id,
                 user.UserName,
-                request.Role,
-                request.DisplayName,
+                Role = effectiveRole,
+                BaseRole = baseRole,
+                BranchCode = TenantPermissions.ExtractBranchCode(effectiveRole) ?? "",
+                FirstName = staffFirstName,
+                LastName = staffLastName,
+                DisplayName = staffDisplayName,
                 ProfileProvisioningStatus = membership.ProfileProvisioningStatus,
                 ProvisioningFailureReason = membership.ProvisioningFailureReason
             });
@@ -243,7 +283,9 @@ public static class StaffEndpoints
             string actorId = actor.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
             string actorName = actor.FindFirstValue(ClaimTypes.Name) ?? actorId;
 
-            if (!TenantPermissions.Roles.Contains(request.Role) || string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Length > 150 || request.RowVersion is not { Length: > 0 })
+            string baseRole = TenantPermissions.ExtractBaseRole(request.Role);
+            var (updFirstName, updLastName, updDisplayName) = ResolveStaffName(request.FirstName, request.LastName, request.DisplayName);
+            if (!TenantPermissions.Roles.Contains(baseRole) || string.IsNullOrWhiteSpace(updDisplayName) || updDisplayName.Length > 150 || request.RowVersion is not { Length: > 0 })
                 return Results.BadRequest(new { error = "Choose a tenant role, enter a staff name and reload the current record version." });
 
             if (!request.ClearPin && !string.IsNullOrWhiteSpace(request.Pin) && !BayPinHelper.IsValidPinFormat(request.Pin))
@@ -253,6 +295,7 @@ public static class StaffEndpoints
                 return Results.Conflict(new { error = "Ask another owner to change your access. You cannot change your own role or activation." });
 
             var db = tenantContext.Database;
+            string? explicitBranch = request.BranchCode ?? TenantPermissions.ExtractBranchCode(request.Role);
 
             return await master.Database.CreateExecutionStrategy().ExecuteAsync<IResult>(async () =>
             {
@@ -263,17 +306,22 @@ public static class StaffEndpoints
                     var dirStaff = db == null ? null : await db.Staff.FirstOrDefaultAsync(s => s.UserId == userId && !s.HasLoginAccount);
                     if (dirStaff == null) return Results.NotFound();
 
-                    if (!CRM.infrastructure.services.MechanicEligibilityService.IsEligibleWorkshopRole(request.Role))
+                    if (!CRM.infrastructure.services.MechanicEligibilityService.IsEligibleWorkshopRole(baseRole))
                         return Results.BadRequest(new { error = "Directory-only profiles must use Lead Mechanic, Automotive Mechanic, or Detailing Technician." });
 
-                    if (db != null && (!request.IsActive || request.Role != dirStaff.Role))
+                    var (dirBranchOk, dirEffectiveRole, dirBranchErr) = await ResolveScopedStaffRoleAsync(
+                        baseRole, explicitBranch, TenantPermissions.ExtractBranchCode(dirStaff.Role), db);
+                    if (!dirBranchOk)
+                        return Results.BadRequest(new { error = dirBranchErr });
+
+                    if (db != null && (!request.IsActive || dirEffectiveRole != dirStaff.Role))
                     {
                         bool hasUnfinished = await (from a in db.TaskAssignments
                                                     join t in db.JobTasks on a.JobTaskId equals t.JobTaskId
                                                     where a.UserId == userId && t.Status != "Done" && t.Status != "Completed" && t.Status != "Cancelled"
                                                     select a).AnyAsync();
                         if (hasUnfinished)
-                            return Results.Conflict(new { error = "Reassign this technician's unfinished tasks before changing their role or active status." });
+                            return Results.Conflict(new { error = "Reassign this technician's unfinished tasks before changing their role, branch, or active status." });
                     }
 
                     db!.Entry(dirStaff).Property(s => s.RowVersion).OriginalValue = request.RowVersion;
@@ -282,12 +330,14 @@ public static class StaffEndpoints
                         TenantId = tenantId,
                         UserId = userId,
                         Actor = actorName,
-                        Change = $"Directory staff updated: Role {dirStaff.Role} -> {request.Role}; active {dirStaff.IsActive} -> {request.IsActive}; name -> {request.DisplayName}",
+                        Change = $"Directory staff updated: Role {dirStaff.Role} -> {dirEffectiveRole}; active {dirStaff.IsActive} -> {request.IsActive}; name -> {updDisplayName}",
                         OccurredAtUtc = DateTime.UtcNow
                     });
 
-                    dirStaff.DisplayName = request.DisplayName.Trim();
-                    dirStaff.Role = request.Role;
+                    dirStaff.FirstName = updFirstName;
+                    dirStaff.LastName = updLastName;
+                    dirStaff.DisplayName = updDisplayName;
+                    dirStaff.Role = dirEffectiveRole;
                     dirStaff.IsActive = request.IsActive;
                     if (request.ClearPin)
                         dirStaff.PinHash = null;
@@ -301,8 +351,12 @@ public static class StaffEndpoints
                     return Results.Ok(new
                     {
                         dirStaff.UserId,
-                        dirStaff.Role,
+                        Role = dirStaff.Role,
+                        BaseRole = baseRole,
+                        BranchCode = TenantPermissions.ExtractBranchCode(dirStaff.Role) ?? "",
                         dirStaff.IsActive,
+                        dirStaff.FirstName,
+                        dirStaff.LastName,
                         dirStaff.DisplayName,
                         HasLoginAccount = false,
                         HasPin = !string.IsNullOrWhiteSpace(dirStaff.PinHash),
@@ -311,17 +365,23 @@ public static class StaffEndpoints
                     });
                 }
 
+                string memberBaseRole = TenantPermissions.ExtractBaseRole(member.Role);
                 // Safeguard: promoting to OwnerManager via regular update requires explicit owner-grant confirmation
-                if (request.Role == "OwnerManager" && member.Role != "OwnerManager" && !request.AllowOwnerGrant)
+                if (baseRole == "OwnerManager" && memberBaseRole != "OwnerManager" && !request.AllowOwnerGrant)
                     return Results.BadRequest(new { error = "Promoting a staff member to OwnerManager requires an explicit owner-grant confirmation." });
 
                 // Prevent removal of the last active owner
-                if (member.IsActive && member.Role == "OwnerManager" && (!request.IsActive || request.Role != "OwnerManager") &&
+                if (member.IsActive && memberBaseRole == "OwnerManager" && (!request.IsActive || baseRole != "OwnerManager") &&
                     await master.Memberships.CountAsync(m => m.TenantId == tenantId && m.Role == "OwnerManager" && m.IsActive) <= 1)
                     return Results.Conflict(new { error = "Keep at least one active Owner/Manager." });
 
+                var (memBranchOk, memEffectiveRole, memBranchErr) = await ResolveScopedStaffRoleAsync(
+                    baseRole, explicitBranch, TenantPermissions.ExtractBranchCode(member.Role), db);
+                if (!memBranchOk)
+                    return Results.BadRequest(new { error = memBranchErr });
+
                 // Check unfinished tasks
-                if (db != null && (!request.IsActive || request.Role != member.Role))
+                if (db != null && (!request.IsActive || memEffectiveRole != member.Role))
                 {
                     bool hasUnfinished = await (from a in db.TaskAssignments
                                                 join t in db.JobTasks on a.JobTaskId equals t.JobTaskId
@@ -337,14 +397,16 @@ public static class StaffEndpoints
                     TenantId = tenantId,
                     UserId = userId,
                     Actor = actorName,
-                    Change = $"Role {member.Role} -> {request.Role}; active {member.IsActive} -> {request.IsActive}; name -> {request.DisplayName}",
+                    Change = $"Role {member.Role} -> {memEffectiveRole}; active {member.IsActive} -> {request.IsActive}; name -> {updDisplayName}",
                     OccurredAtUtc = DateTime.UtcNow
                 });
 
-                bool accessChanged = member.IsActive != request.IsActive || member.Role != request.Role;
-                member.Role = request.Role;
+                bool accessChanged = member.IsActive != request.IsActive || member.Role != memEffectiveRole;
+                member.Role = memEffectiveRole;
                 member.IsActive = request.IsActive;
-                member.DisplayName = request.DisplayName.Trim();
+                member.FirstName = updFirstName;
+                member.LastName = updLastName;
+                member.DisplayName = updDisplayName;
                 member.UpdatedAtUtc = DateTime.UtcNow;
 
                 await master.SaveChangesAsync();
@@ -355,7 +417,7 @@ public static class StaffEndpoints
                 {
                     try
                     {
-                        bool isWorkshopRole = CRM.infrastructure.services.MechanicEligibilityService.IsEligibleWorkshopRole(request.Role);
+                        bool isWorkshopRole = CRM.infrastructure.services.MechanicEligibilityService.IsEligibleWorkshopRole(baseRole);
                         var profile = await db.Staff.FindAsync(userId);
                         if (profile == null)
                         {
@@ -365,8 +427,10 @@ public static class StaffEndpoints
                             profile = new TenantStaff
                             {
                                 UserId = userId,
-                                DisplayName = request.DisplayName.Trim(),
-                                Role = request.Role,
+                                FirstName = updFirstName,
+                                LastName = updLastName,
+                                DisplayName = updDisplayName,
+                                Role = memEffectiveRole,
                                 IsActive = request.IsActive,
                                 HasLoginAccount = true,
                                 PinHash = newPinHash
@@ -375,8 +439,10 @@ public static class StaffEndpoints
                         }
                         else
                         {
-                            profile.DisplayName = request.DisplayName.Trim();
-                            profile.Role = request.Role;
+                            profile.FirstName = updFirstName;
+                            profile.LastName = updLastName;
+                            profile.DisplayName = updDisplayName;
+                            profile.Role = memEffectiveRole;
                             profile.IsActive = request.IsActive;
                             if (!isWorkshopRole || request.ClearPin)
                                 profile.PinHash = null;
@@ -407,8 +473,12 @@ public static class StaffEndpoints
                 return Results.Ok(new
                 {
                     member.UserId,
-                    member.Role,
+                    Role = member.Role,
+                    BaseRole = baseRole,
+                    BranchCode = TenantPermissions.ExtractBranchCode(member.Role) ?? "",
                     member.IsActive,
+                    member.FirstName,
+                    member.LastName,
                     member.DisplayName,
                     HasPin = hasPin,
                     ProfileProvisioningStatus = member.ProfileProvisioningStatus,
@@ -573,5 +643,55 @@ public static class StaffEndpoints
                 .Take(500)
                 .ToListAsync());
         });
+    }
+
+    private static async Task<(bool Ok, string EffectiveRole, string? Error)> ResolveScopedStaffRoleAsync(
+        string baseRole,
+        string? requestedBranchCode,
+        string? existingBranchCode,
+        TenantCrmDbContext? db)
+    {
+        if (string.Equals(baseRole, "OwnerManager", StringComparison.OrdinalIgnoreCase)
+            || db == null || db.IsLegacyPrototypeTenantA)
+            return (true, baseRole, null);
+
+        if (requestedBranchCode == null)
+            return (true, string.IsNullOrWhiteSpace(existingBranchCode) ? baseRole : $"{baseRole}:{existingBranchCode}", null);
+
+        string code = requestedBranchCode.Trim().ToUpperInvariant();
+        if (code.Length == 0)
+            return (true, baseRole, null);
+
+        var branch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.BranchCode == code && b.IsActive);
+        if (branch == null)
+            return (false, baseRole, $"Active branch '{code}' not found.");
+
+        return (true, $"{baseRole}:{branch.BranchCode}", null);
+    }
+
+    private static (string FirstName, string LastName, string DisplayName) ResolveStaffName(
+        string? firstName,
+        string? lastName,
+        string? displayName)
+    {
+        string fn = (firstName ?? "").Trim();
+        string ln = (lastName ?? "").Trim();
+        string dn = (displayName ?? "").Trim();
+
+        if (fn.Length > 0 || ln.Length > 0)
+        {
+            string combined = string.IsNullOrEmpty(ln) ? fn : string.IsNullOrEmpty(fn) ? ln : $"{fn} {ln}";
+            return (fn, ln, combined);
+        }
+
+        if (dn.Length > 0)
+        {
+            int idx = dn.IndexOf(' ');
+            if (idx > 0)
+                return (dn[..idx].Trim(), dn[(idx + 1)..].Trim(), dn);
+            return (dn, "", dn);
+        }
+
+        return ("", "", "");
     }
 }

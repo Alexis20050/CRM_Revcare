@@ -10,7 +10,7 @@ public sealed class TenantDbContextFactory(ITenantDatabaseResolver resolver, ICo
     public async Task<TenantCrmDbContext> CreateAsync(string tenantId)
     {
         var info = await resolver.GetDatabaseInfoAsync(tenantId);
-        var connection = configuration.GetConnectionString(info.ConnectionKey)
+        var connection = TenantDatabaseResolver.ResolveConnectionString(configuration, info.ConnectionKey, info.ServerName, info.DatabaseName)
             ?? throw new InvalidOperationException($"Tenant database connection '{info.ConnectionKey}' is not configured.");
         var master = configuration.GetConnectionString("PlatformMaster")
             ?? throw new InvalidOperationException("Master database connection is not configured.");

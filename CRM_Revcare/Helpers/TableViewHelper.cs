@@ -87,6 +87,34 @@ internal static class TableViewHelper
         last.Enabled = currentPage < totalPages;
     }
 
+    public static void FitRowsToViewport(DataGridView grid, int pageSize)
+    {
+        if (grid.IsDisposed || !grid.IsHandleCreated) return;
+        if (pageSize > 25)
+        {
+            if (grid.ScrollBars != ScrollBars.Both) grid.ScrollBars = ScrollBars.Both;
+            grid.RowTemplate.Height = 36;
+            foreach (DataGridViewRow row in grid.Rows)
+                if (row.Height != 36) row.Height = 36;
+            return;
+        }
+
+        if (grid.ScrollBars != ScrollBars.Horizontal)
+            grid.ScrollBars = ScrollBars.Horizontal;
+
+        int visibleRows = grid.Rows.Count;
+        if (visibleRows <= 0) return;
+
+        int available = Math.Max(180, grid.ClientSize.Height - grid.ColumnHeadersHeight - 4);
+        int targetHeight = Math.Clamp(available / visibleRows, 21, 36);
+        grid.RowTemplate.Height = targetHeight;
+        foreach (DataGridViewRow row in grid.Rows)
+        {
+            if (row.Height != targetHeight)
+                row.Height = targetHeight;
+        }
+    }
+
     public static Panel CreatePagerBar(
         Action onFirst,
         Action onPrev,
@@ -98,7 +126,8 @@ internal static class TableViewHelper
         out Button nextBtn,
         out Button lastBtn,
         int initialPageSize = DefaultPageSize,
-        Action<int>? onPageSizeChanged = null)
+        Action<int>? onPageSizeChanged = null,
+        int[]? pageSizeOptions = null)
     {
         var bar = new Panel
         {
@@ -157,6 +186,7 @@ internal static class TableViewHelper
 
         if (onPageSizeChanged != null)
         {
+            int[] options = pageSizeOptions is { Length: > 0 } ? pageSizeOptions : PageSizeOptions;
             var pageSizeBox = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
@@ -167,14 +197,14 @@ internal static class TableViewHelper
                 Margin = new Padding(0, 2, 10, 0),
                 Name = "pageSizeComboBox"
             };
-            foreach (int opt in PageSizeOptions)
+            foreach (int opt in options)
                 pageSizeBox.Items.Add($"{opt} per page");
-            int idx = Array.IndexOf(PageSizeOptions, initialPageSize);
-            pageSizeBox.SelectedIndex = idx >= 0 ? idx : 1;
+            int idx = Array.IndexOf(options, initialPageSize);
+            pageSizeBox.SelectedIndex = idx >= 0 ? idx : 0;
             pageSizeBox.SelectedIndexChanged += (_, _) =>
             {
-                if (pageSizeBox.SelectedIndex >= 0 && pageSizeBox.SelectedIndex < PageSizeOptions.Length)
-                    onPageSizeChanged(PageSizeOptions[pageSizeBox.SelectedIndex]);
+                if (pageSizeBox.SelectedIndex >= 0 && pageSizeBox.SelectedIndex < options.Length)
+                    onPageSizeChanged(options[pageSizeBox.SelectedIndex]);
             };
             rightFlow.Controls.Add(pageSizeBox);
         }

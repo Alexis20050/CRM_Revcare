@@ -175,6 +175,40 @@ internal sealed class TenantApiClient : IDisposable
     public async Task<JsonArray> GetMasterTenantsAsync() =>
         (await Send("GET", "master/tenants")) as JsonArray ?? new JsonArray();
 
+    public async Task<JsonObject?> GetNextTenantDefaultsAsync() =>
+        await Send("GET", "master/tenants/next-defaults") as JsonObject;
+
+    public async Task<JsonNode?> OnboardMasterTenantAsync(
+        string displayName,
+        string planId,
+        string billingCycle,
+        string ownerFirstName,
+        string ownerLastName,
+        string ownerUsername,
+        string ownerPassword,
+        string? tenantId = null,
+        string? companyCode = null,
+        string? connectionKey = null,
+        string? databaseName = null,
+        bool autoProvisionDatabase = true,
+        bool recordInitialPayment = true) =>
+        await Send("POST", "master/tenants/onboard", new JsonObject
+        {
+            ["displayName"] = displayName,
+            ["planId"] = planId,
+            ["billingCycle"] = billingCycle,
+            ["ownerFirstName"] = ownerFirstName,
+            ["ownerLastName"] = ownerLastName,
+            ["ownerUsername"] = ownerUsername,
+            ["ownerPassword"] = ownerPassword,
+            ["tenantId"] = string.IsNullOrWhiteSpace(tenantId) ? null : tenantId,
+            ["companyCode"] = string.IsNullOrWhiteSpace(companyCode) ? null : companyCode,
+            ["connectionKey"] = string.IsNullOrWhiteSpace(connectionKey) ? null : connectionKey,
+            ["databaseName"] = string.IsNullOrWhiteSpace(databaseName) ? null : databaseName,
+            ["autoProvisionDatabase"] = autoProvisionDatabase,
+            ["recordInitialPayment"] = recordInitialPayment
+        });
+
     public async Task<JsonNode?> RegisterMasterTenantAsync(string tenantId, string displayName, string connectionKey) =>
         await Send("POST", "master/tenants", new JsonObject
         {
@@ -193,12 +227,14 @@ internal sealed class TenantApiClient : IDisposable
     public async Task<JsonNode?> GetMasterTenantHealthAsync(string tenantId) =>
         await Send("GET", $"master/tenants/{tenantId}/health");
 
-    public async Task<JsonNode?> ProvisionMasterTenantOwnerAsync(string tenantId, string username, string password, string displayName) =>
+    public async Task<JsonNode?> ProvisionMasterTenantOwnerAsync(string tenantId, string username, string password, string displayName, string? firstName = null, string? lastName = null) =>
         await Send("POST", $"master/tenants/{tenantId}/owner", new JsonObject
         {
             ["username"] = username,
             ["password"] = password,
-            ["displayName"] = displayName
+            ["displayName"] = displayName,
+            ["firstName"] = string.IsNullOrWhiteSpace(firstName) ? null : firstName,
+            ["lastName"] = string.IsNullOrWhiteSpace(lastName) ? null : lastName
         });
 
     public async Task<JsonArray> GetMasterModulesAsync() =>
@@ -287,11 +323,21 @@ internal sealed class TenantApiClient : IDisposable
             ["reason"] = reason
         });
 
-    public async Task<JsonObject?> GetMasterSummaryReportAsync(int days = 30) =>
-        await Send("GET", $"master/reports/summary?days={days}") as JsonObject;
+    public async Task<JsonObject?> GetMasterSummaryReportAsync(int days = 30, DateTime? fromUtc = null, DateTime? toUtc = null)
+    {
+        string q = fromUtc.HasValue && toUtc.HasValue
+            ? $"fromUtc={Uri.EscapeDataString(fromUtc.Value.ToString("O"))}&toUtc={Uri.EscapeDataString(toUtc.Value.ToString("O"))}"
+            : $"days={days}";
+        return await Send("GET", $"master/reports/summary?{q}") as JsonObject;
+    }
 
-    public async Task<JsonObject?> GetMasterTenantReportAsync(string tenantId, int days = 30) =>
-        await Send("GET", $"master/reports/tenants/{Uri.EscapeDataString(tenantId)}?days={days}") as JsonObject;
+    public async Task<JsonObject?> GetMasterTenantReportAsync(string tenantId, int days = 30, DateTime? fromUtc = null, DateTime? toUtc = null)
+    {
+        string q = fromUtc.HasValue && toUtc.HasValue
+            ? $"fromUtc={Uri.EscapeDataString(fromUtc.Value.ToString("O"))}&toUtc={Uri.EscapeDataString(toUtc.Value.ToString("O"))}"
+            : $"days={days}";
+        return await Send("GET", $"master/reports/tenants/{Uri.EscapeDataString(tenantId)}?{q}") as JsonObject;
+    }
 
     public async Task<JsonObject?> GetSystemConfigAsync() =>
         await Send("GET", "master/system/config") as JsonObject;
@@ -299,11 +345,79 @@ internal sealed class TenantApiClient : IDisposable
     public async Task<JsonNode?> SaveSystemConfigAsync(JsonArray settings) =>
         await Send("PUT", "master/system/config", new JsonObject { ["settings"] = settings });
 
+    public async Task<JsonArray> GetMasterPlatformTermsAsync() =>
+        (await Send("GET", "master/platform-terms")) as JsonArray ?? new JsonArray();
+
+    public async Task<JsonNode?> SaveMasterPlatformTermsAsync(string version, string title, IEnumerable<string> clauses, bool activate = true)
+    {
+        var arr = new JsonArray();
+        foreach (var c in clauses) arr.Add(c);
+        return await Send("POST", "master/platform-terms", new JsonObject
+        {
+            ["version"] = version,
+            ["title"] = title,
+            ["clauses"] = arr,
+            ["activate"] = activate
+        });
+    }
+
+    public async Task<JsonNode?> ActivateMasterPlatformTermsAsync(string version) =>
+        await Send("POST", $"master/platform-terms/{Uri.EscapeDataString(version)}/activate");
+
     public async Task<JsonObject?> GetBackupStatusAsync() =>
         await Send("GET", "master/backup/status") as JsonObject;
 
+    public async Task<JsonArray> GetBackupHistoryAsync() =>
+        (await Send("GET", "master/backup/history")) as JsonArray ?? new JsonArray();
+
     public async Task<JsonObject?> TriggerBackupSyncAsync() =>
         await Send("POST", "master/backup/sync") as JsonObject;
+
+    public async Task<JsonObject?> SyncTenantPlanDefaultsAsync(string tenantId) =>
+        await Send("POST", $"master/tenants/{Uri.EscapeDataString(tenantId)}/sync-plan-defaults") as JsonObject;
+
+    public async Task<JsonObject?> GetMasterSubscriptionOverviewAsync() =>
+        await Send("GET", "master/subscriptions/overview") as JsonObject;
+
+    public async Task<JsonNode?> UpdatePlanPricingAsync(
+        string planId,
+        decimal monthlyPrice,
+        decimal? annualPrice,
+        bool syncActiveSubscribers,
+        string reason) =>
+        await Send("PUT", $"master/plans/{Uri.EscapeDataString(planId)}/pricing", new JsonObject
+        {
+            ["monthlyPrice"] = monthlyPrice,
+            ["annualPrice"] = annualPrice,
+            ["syncActiveSubscribers"] = syncActiveSubscribers,
+            ["reason"] = reason
+        });
+
+    public async Task<JsonNode?> RecordSubscriptionPaymentAsync(
+        string tenantId,
+        decimal amountPaid,
+        string planId,
+        string billingCycle,
+        string paymentMethod,
+        string referenceNo,
+        string notes) =>
+        await Send("POST", $"master/tenants/{Uri.EscapeDataString(tenantId)}/subscription-payments", new JsonObject
+        {
+            ["amountPaid"] = amountPaid,
+            ["planId"] = planId,
+            ["billingCycle"] = billingCycle,
+            ["paymentMethod"] = paymentMethod,
+            ["referenceNo"] = referenceNo,
+            ["notes"] = notes
+        });
+
+    public async Task<JsonNode?> ReviewBusinessActionAsync(int actionId, bool approve, string? notes, JsonNode? rowVersion) =>
+        await Send("POST", $"crm/bi/actions/{actionId}/review", new JsonObject
+        {
+            ["approve"] = approve,
+            ["notes"] = notes ?? "",
+            ["rowVersion"] = rowVersion?.DeepClone()
+        });
 
     public async Task<JsonNode?> Send(string method, string path, JsonNode? body = null, CancellationToken cancellationToken = default)
     {

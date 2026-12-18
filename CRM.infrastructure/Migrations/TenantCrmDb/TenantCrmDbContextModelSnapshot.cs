@@ -238,10 +238,16 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
+                    b.Property<string>("ManagerUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
                     b.HasKey("BranchId");
 
                     b.HasIndex("BranchCode")
                         .IsUnique();
+
+                    b.HasIndex("ManagerUserId");
 
                     b.ToTable("Branches");
                 });
@@ -270,10 +276,10 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasMaxLength(450)
                         .HasColumnType("nvarchar(450)");
 
-                    b.Property<string>("DisplayName")
+                    b.Property<string>("FirstName")
                         .IsRequired()
-                        .HasMaxLength(150)
-                        .HasColumnType("nvarchar(150)");
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
 
                     b.Property<bool>("HasLoginAccount")
                         .ValueGeneratedOnAdd()
@@ -284,6 +290,11 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
+
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
 
                     b.Property<string>("PinHash")
                         .HasMaxLength(250)
@@ -318,6 +329,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                     b.Property<string>("AssignedAdvisor")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
 
                     b.Property<int?>("ConvertedJobOrderId")
                         .HasColumnType("int");
@@ -365,6 +379,8 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.HasKey("AppointmentId");
 
+                    b.HasIndex("BranchId");
+
                     b.ToTable("Appointments");
                 });
 
@@ -384,6 +400,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Changes")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -396,6 +415,8 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasColumnType("datetime2");
 
                     b.HasKey("AuditEntryId");
+
+                    b.HasIndex("BranchId");
 
                     b.ToTable("AuditEntries");
                 });
@@ -437,6 +458,17 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.Property<string>("ResponsibleStaff")
                         .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ReviewedBy")
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
 
@@ -489,6 +521,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<string>("ComplaintType")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -537,6 +572,8 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.HasKey("ComplaintId");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("CustomerId");
 
                     b.HasIndex("JobOrderId");
@@ -556,6 +593,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerId"));
 
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<string>("ContactNumber")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -569,13 +609,18 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasMaxLength(254)
                         .HasColumnType("nvarchar(254)");
 
-                    b.Property<string>("FullName")
+                    b.Property<string>("FirstName")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
+
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -585,9 +630,11 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.HasKey("CustomerId");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("ContactNumber");
 
-                    b.HasIndex("FullName");
+                    b.HasIndex("LastName", "FirstName");
 
                     b.ToTable("Customers");
                 });
@@ -602,6 +649,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.Property<DateTime?>("ApprovedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
@@ -643,6 +693,8 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasColumnType("int");
 
                     b.HasKey("EstimateId");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("CustomerId");
 
@@ -706,6 +758,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -733,6 +788,8 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.HasKey("FeedbackId");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("JobOrderId");
 
                     b.ToTable("Feedbacks");
@@ -745,6 +802,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasColumnType("int");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("InquiryId"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
 
                     b.Property<string>("ContactNumber")
                         .IsRequired()
@@ -793,6 +853,8 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.HasKey("InquiryId");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("ConvertedJobOrderId")
                         .IsUnique()
                         .HasFilter("[ConvertedJobOrderId] IS NOT NULL");
@@ -802,6 +864,91 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                     b.HasIndex("VehicleId");
 
                     b.ToTable("Inquiries");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.InsuranceClaim", b =>
+                {
+                    b.Property<int>("ClaimId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ClaimId"));
+
+                    b.Property<decimal>("ApprovedCoverage")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ClaimReference")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<decimal>("CustomerResponsibility")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("InsurerResponsibility")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("JobOrderId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("ProviderName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<decimal>("RequestedCoverage")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ReviewedBy")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Pending");
+
+                    b.HasKey("ClaimId");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("ClaimReference")
+                        .IsUnique();
+
+                    b.HasIndex("JobOrderId");
+
+                    b.ToTable("InsuranceClaims");
                 });
 
             modelBuilder.Entity("crm.domain.entities.JobCancellationRequest", b =>
@@ -815,6 +962,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                     b.Property<decimal?>("ApprovedRefund")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
 
                     b.Property<DateTime?>("CompletedAtUtc")
                         .HasColumnType("datetime2");
@@ -877,6 +1027,8 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasColumnType("decimal(18,2)");
 
                     b.HasKey("RequestId");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("JobOrderId");
 
@@ -995,6 +1147,52 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         });
                 });
 
+            modelBuilder.Entity("crm.domain.entities.JobOrderTermsAcceptance", b =>
+                {
+                    b.Property<int>("AcceptanceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("AcceptanceId"));
+
+                    b.Property<DateTime>("AcceptedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AcceptedByName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<int>("JobOrderId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("RecordedBy")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("TermsPolicyId")
+                        .HasColumnType("int");
+
+                    b.HasKey("AcceptanceId");
+
+                    b.HasIndex("JobOrderId");
+
+                    b.HasIndex("TermsPolicyId");
+
+                    b.ToTable("JobOrderTermsAcceptances");
+                });
+
             modelBuilder.Entity("crm.domain.entities.JobTask", b =>
                 {
                     b.Property<int>("JobTaskId")
@@ -1064,6 +1262,98 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                     b.HasIndex("JobOrderId");
 
                     b.ToTable("JobTasks");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.LoyaltyAccount", b =>
+                {
+                    b.Property<int>("LoyaltyAccountId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("LoyaltyAccountId"));
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LifetimePoints")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PointsBalance")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Tier")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Bronze");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("LoyaltyAccountId");
+
+                    b.HasIndex("CustomerId")
+                        .IsUnique();
+
+                    b.ToTable("LoyaltyAccounts");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.LoyaltyTransaction", b =>
+                {
+                    b.Property<int>("LoyaltyTransactionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("LoyaltyTransactionId"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int?>("JobOrderId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LoyaltyAccountId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PointsDelta")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("TransactionType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("LoyaltyTransactionId");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("CreatedAtUtc");
+
+                    b.HasIndex("JobOrderId");
+
+                    b.HasIndex("LoyaltyAccountId");
+
+                    b.ToTable("LoyaltyTransactions");
                 });
 
             modelBuilder.Entity("crm.domain.entities.Payment", b =>
@@ -1156,6 +1446,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PromotionCampaignId"));
 
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -1223,10 +1516,57 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.HasKey("PromotionCampaignId");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("Code")
                         .IsUnique();
 
                     b.ToTable("PromotionCampaigns");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.PromotionRedemption", b =>
+                {
+                    b.Property<int>("RedemptionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RedemptionId"));
+
+                    b.Property<DateTime>("AppliedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AppliedBy")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("DiscountAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("JobOrderId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PromotionCampaignId")
+                        .HasColumnType("int");
+
+                    b.HasKey("RedemptionId");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("JobOrderId");
+
+                    b.HasIndex("PromotionCampaignId");
+
+                    b.ToTable("PromotionRedemptions");
                 });
 
             modelBuilder.Entity("crm.domain.entities.Refund", b =>
@@ -1245,6 +1585,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .IsRequired()
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
 
                     b.Property<int?>("CancellationRequestId")
                         .HasColumnType("int");
@@ -1287,6 +1630,8 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.HasKey("RefundId");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("CancellationRequestId");
 
                     b.HasIndex("JobOrderId");
@@ -1306,6 +1651,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasColumnType("int");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("OutreachId"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
 
                     b.Property<string>("Channel")
                         .IsRequired()
@@ -1352,6 +1700,9 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasColumnType("nvarchar(500)")
                         .HasDefaultValue("");
 
+                    b.Property<int?>("PromotionCampaignId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -1382,11 +1733,78 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
 
                     b.HasKey("OutreachId");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("CreatedAtUtc");
 
                     b.HasIndex("CustomerId");
 
+                    b.HasIndex("PromotionCampaignId");
+
                     b.ToTable("RetentionOutreaches");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.TermsClause", b =>
+                {
+                    b.Property<int>("ClauseId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ClauseId"));
+
+                    b.Property<string>("ClauseText")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TermsPolicyId")
+                        .HasColumnType("int");
+
+                    b.HasKey("ClauseId");
+
+                    b.HasIndex("TermsPolicyId", "SortOrder");
+
+                    b.ToTable("TermsClauses");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.TermsPolicy", b =>
+                {
+                    b.Property<int>("TermsPolicyId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("TermsPolicyId"));
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("PublishedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PublishedBy")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.HasKey("TermsPolicyId");
+
+                    b.HasIndex("Version")
+                        .IsUnique();
+
+                    b.ToTable("TermsPolicies");
                 });
 
             modelBuilder.Entity("crm.domain.entities.Vehicle", b =>
@@ -1490,6 +1908,14 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                     b.Navigation("Task");
                 });
 
+            modelBuilder.Entity("CRM.infrastructure.data.TenantBranch", b =>
+                {
+                    b.HasOne("CRM.infrastructure.data.TenantStaff", null)
+                        .WithMany()
+                        .HasForeignKey("ManagerUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("crm.domain.entities.Complaint", b =>
                 {
                     b.HasOne("crm.domain.entities.Customer", null)
@@ -1567,6 +1993,15 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                     b.Navigation("Vehicle");
                 });
 
+            modelBuilder.Entity("crm.domain.entities.InsuranceClaim", b =>
+                {
+                    b.HasOne("crm.domain.entities.JobOrder", null)
+                        .WithMany()
+                        .HasForeignKey("JobOrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("crm.domain.entities.JobCancellationRequest", b =>
                 {
                     b.HasOne("crm.domain.entities.JobOrder", "JobOrder")
@@ -1605,6 +2040,23 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                     b.Navigation("Vehicle");
                 });
 
+            modelBuilder.Entity("crm.domain.entities.JobOrderTermsAcceptance", b =>
+                {
+                    b.HasOne("crm.domain.entities.JobOrder", null)
+                        .WithMany()
+                        .HasForeignKey("JobOrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("crm.domain.entities.TermsPolicy", "TermsPolicy")
+                        .WithMany()
+                        .HasForeignKey("TermsPolicyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("TermsPolicy");
+                });
+
             modelBuilder.Entity("crm.domain.entities.JobTask", b =>
                 {
                     b.HasOne("crm.domain.entities.JobOrder", null)
@@ -1612,6 +2064,33 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasForeignKey("JobOrderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("crm.domain.entities.LoyaltyAccount", b =>
+                {
+                    b.HasOne("crm.domain.entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.LoyaltyTransaction", b =>
+                {
+                    b.HasOne("crm.domain.entities.JobOrder", null)
+                        .WithMany()
+                        .HasForeignKey("JobOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("crm.domain.entities.LoyaltyAccount", "LoyaltyAccount")
+                        .WithMany()
+                        .HasForeignKey("LoyaltyAccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("LoyaltyAccount");
                 });
 
             modelBuilder.Entity("crm.domain.entities.Payment", b =>
@@ -1626,6 +2105,29 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .HasForeignKey("JobOrderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("crm.domain.entities.PromotionRedemption", b =>
+                {
+                    b.HasOne("crm.domain.entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("crm.domain.entities.JobOrder", null)
+                        .WithMany()
+                        .HasForeignKey("JobOrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("crm.domain.entities.PromotionCampaign", "PromotionCampaign")
+                        .WithMany()
+                        .HasForeignKey("PromotionCampaignId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PromotionCampaign");
                 });
 
             modelBuilder.Entity("crm.domain.entities.Refund", b =>
@@ -1661,7 +2163,23 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("crm.domain.entities.PromotionCampaign", null)
+                        .WithMany()
+                        .HasForeignKey("PromotionCampaignId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Customer");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.TermsClause", b =>
+                {
+                    b.HasOne("crm.domain.entities.TermsPolicy", "TermsPolicy")
+                        .WithMany("Clauses")
+                        .HasForeignKey("TermsPolicyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TermsPolicy");
                 });
 
             modelBuilder.Entity("crm.domain.entities.Vehicle", b =>
@@ -1689,6 +2207,11 @@ namespace CRM.infrastructure.Migrations.TenantCrmDb
                     b.Navigation("Payments");
 
                     b.Navigation("Tasks");
+                });
+
+            modelBuilder.Entity("crm.domain.entities.TermsPolicy", b =>
+                {
+                    b.Navigation("Clauses");
                 });
 #pragma warning restore 612, 618
         }

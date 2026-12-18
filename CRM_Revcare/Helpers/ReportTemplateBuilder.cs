@@ -53,6 +53,7 @@ namespace CRM_Revcare_
         public decimal AmountReceived { get; set; }
         public decimal AmountPaid { get => AmountReceived; set => AmountReceived = value; }
         public decimal? TotalEstimatedCost { get; set; }
+        public decimal PromoDiscount { get; set; }
         public decimal TotalPaid { get; set; }
         public decimal TotalPaidValid { get => TotalPaid; set => TotalPaid = value; }
         public decimal? OutstandingBalance { get; set; }
@@ -311,8 +312,13 @@ namespace CRM_Revcare_
             // Void Banner if Voided
             if (data.IsVoided)
             {
+                bool isCounterfeit = !string.IsNullOrWhiteSpace(data.VoidReason) &&
+                    data.VoidReason.Contains("Counterfeit", StringComparison.OrdinalIgnoreCase);
+                string bannerTitle = isCounterfeit
+                    ? "&#9888; VOIDED — COUNTERFEIT CASH &#9888;"
+                    : "&#9888; VOIDED PAYMENT RECORD &#9888;";
                 sb.AppendLine("<div class='void-banner'>");
-                sb.AppendLine("  &#9888; VOIDED PAYMENT RECORD &#9888;<br/>");
+                sb.AppendLine($"  {bannerTitle}<br/>");
                 sb.AppendLine("  <span style='font-size: 12px; font-weight: normal;'>This payment has been voided and is excluded from current billing totals. Retained strictly for audit history.</span>");
                 if (!string.IsNullOrWhiteSpace(data.VoidReason))
                 {
@@ -398,6 +404,13 @@ namespace CRM_Revcare_
                 : "Pending Approved Estimate";
             sb.AppendLine($"    <td class='summary-val'>{WebUtility.HtmlEncode(estCostDisp)}</td>");
             sb.AppendLine("  </tr>");
+            if (data.PromoDiscount > 0m)
+            {
+                sb.AppendLine("  <tr>");
+                sb.AppendLine("    <td class='summary-label'>Promo Discount Applied:</td>");
+                sb.AppendLine($"    <td class='summary-val' style='color: #2563eb; font-weight: bold;'>-PHP {data.PromoDiscount:N2}</td>");
+                sb.AppendLine("  </tr>");
+            }
             sb.AppendLine("  <tr>");
             sb.AppendLine("    <td class='summary-label'>Total Valid Payments Received to Date:</td>");
             sb.AppendLine($"    <td class='summary-val' style='color: #28a745; font-weight: bold;'>PHP {data.TotalPaid:N2}</td>");
@@ -446,7 +459,8 @@ namespace CRM_Revcare_
             var overview = summary["overview"];
             var execution = summary["workshopExecution"];
             var financial = summary["financialSummary"];
-            var cs = summary["customerService"];
+            var cs = summary["customerService"] ?? summary["customerExperience"];
+            string rangeLabel = summary["rangeLabel"]?.ToString() ?? "";
 
             sb.AppendLine("<!DOCTYPE html>");
             sb.AppendLine("<html lang='en'>");
@@ -486,7 +500,8 @@ namespace CRM_Revcare_
             sb.AppendLine("  </div>");
             sb.AppendLine("  <div class='header-right'>");
             sb.AppendLine("    <div class='doc-title'>Operational Executive Summary</div>");
-            sb.AppendLine($"    <div class='doc-meta'>Generated: {FormatUtcTimestamp(DateTime.UtcNow)}<br/>Report By: {WebUtility.HtmlEncode(printedBy)}</div>");
+            string periodLine = string.IsNullOrWhiteSpace(rangeLabel) ? "" : $"Period: {WebUtility.HtmlEncode(rangeLabel)}<br/>";
+            sb.AppendLine($"    <div class='doc-meta'>{periodLine}Generated: {FormatUtcTimestamp(DateTime.UtcNow)}<br/>Report By: {WebUtility.HtmlEncode(printedBy)}</div>");
             sb.AppendLine("  </div>");
             sb.AppendLine("</div>");
 
@@ -496,7 +511,7 @@ namespace CRM_Revcare_
             sb.AppendLine($"    <div class='kpi-card'><div class='kpi-val'>{overview?["totalJobOrders"]?.ToString() ?? "0"}</div><div class='kpi-label'>Total Job Orders</div></div>");
             sb.AppendLine($"    <div class='kpi-card'><div class='kpi-val' style='color:#0284c7;'>{overview?["activeJobOrders"]?.ToString() ?? "0"}</div><div class='kpi-label'>Active in Workshop</div></div>");
             sb.AppendLine($"    <div class='kpi-card'><div class='kpi-val' style='color:#16a34a;'>₱{financial?["netCollections"]?.GetValue<decimal>():N2}</div><div class='kpi-label'>Net Collections</div></div>");
-            sb.AppendLine($"    <div class='kpi-card'><div class='kpi-val' style='color:#ea580c;'>₱{financial?["totalReceivables"]?.GetValue<decimal>():N2}</div><div class='kpi-label'>Outstanding Receivables</div></div>");
+            sb.AppendLine($"    <div class='kpi-card'><div class='kpi-val' style='color:#ea580c;'>₱{(financial?["totalReceivables"] ?? financial?["outstandingReceivables"])?.GetValue<decimal>() ?? 0m:N2}</div><div class='kpi-label'>Outstanding Receivables</div></div>");
             sb.AppendLine($"    <div class='kpi-card'><div class='kpi-val' style='color:#8b5cf6;'>{cs?["averageCsatScore"]?.ToString() ?? "5.0"} ⭐</div><div class='kpi-label'>Average CSAT Index</div></div>");
             sb.AppendLine("  </div>");
             sb.AppendLine("</div>");
@@ -530,9 +545,9 @@ namespace CRM_Revcare_
             sb.AppendLine("<table class='data-table'>");
             sb.AppendLine("  <tr><th>Financial Category</th><th>Amount</th><th>Accounting Notes</th></tr>");
             sb.AppendLine($"  <tr><td>Gross Collections (Valid Receipts)</td><td>PHP {financial?["grossCollections"]?.GetValue<decimal>():N2}</td><td>Excludes voided receipts</td></tr>");
-            sb.AppendLine($"  <tr><td>Approved Refunds Disbursed</td><td style='color:#dc2626;'>- PHP {financial?["totalRefunds"]?.GetValue<decimal>():N2}</td><td>Subtracted from collections</td></tr>");
-            sb.AppendLine($"  <tr><td><strong>Net Realized Collections</strong></td><td style='color:#16a34a; font-weight:bold;'>PHP {financial?["netCollections"]?.GetValue<decimal>():N2}</td><td>Net cash and electronic payments</td></tr>");
-            sb.AppendLine($"  <tr><td>Outstanding Active Receivables</td><td style='color:#b91c1c; font-weight:bold;'>PHP {financial?["totalReceivables"]?.GetValue<decimal>():N2}</td><td>Collectible balances due upon vehicle release</td></tr>");
+            sb.AppendLine($"  <tr><td>Approved Refunds Disbursed</td><td style='color:#dc2626;'>- PHP {(financial?["totalRefunds"] ?? financial?["refundsIssued"])?.GetValue<decimal>() ?? 0m:N2}</td><td>Subtracted from collections</td></tr>");
+            sb.AppendLine($"  <tr><td><strong>Net Realized Collections</strong></td><td style='color:#16a34a; font-weight:bold;'>PHP {financial?["netCollections"]?.GetValue<decimal>() ?? 0m:N2}</td><td>Net cash and electronic payments</td></tr>");
+            sb.AppendLine($"  <tr><td>Outstanding Active Receivables</td><td style='color:#b91c1c; font-weight:bold;'>PHP {(financial?["totalReceivables"] ?? financial?["outstandingReceivables"])?.GetValue<decimal>() ?? 0m:N2}</td><td>Collectible balances due upon vehicle release</td></tr>");
             sb.AppendLine("</table>");
 
             // Footer
@@ -545,18 +560,86 @@ namespace CRM_Revcare_
             return sb.ToString();
         }
 
+        public static string BuildFullSystemReportHtml(System.Text.Json.Nodes.JsonNode report, BusinessDetails? business = null, string? printedBy = null)
+        {
+            business ??= new BusinessDetails();
+            printedBy = string.IsNullOrWhiteSpace(printedBy) ? "Authorized Workshop Staff" : printedBy.Trim();
+            var pipe = report["crmPipeline"];
+            var overview = report["overview"];
+            var exec = report["workshopExecution"];
+            var fin = report["financialSummary"];
+            var loy = report["loyaltyAndExperience"];
+            var wf = report["workforce"];
+            string rangeLabel = report["rangeLabel"]?.ToString() ?? "All Time";
+
+            var sb = new StringBuilder();
+            sb.AppendLine("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>");
+            sb.AppendLine($"<title>Full System Operational Report - {WebUtility.HtmlEncode(business.Name)}</title>");
+            sb.AppendLine("<style>body{font-family:'Segoe UI',Arial,sans-serif;margin:0;padding:24px;color:#1c2638;background:#fff;font-size:13px;line-height:1.4;} .header{border-bottom:2px solid #0078d7;padding-bottom:12px;margin-bottom:16px;display:table;width:100%;} .header-left{display:table-cell;vertical-align:top;width:58%;} .header-right{display:table-cell;vertical-align:top;text-align:right;width:42%;} .brand-title{font-size:21px;font-weight:bold;color:#0078d7;} .brand-sub{font-size:11px;color:#555;margin-top:2px;} .doc-title{font-size:15px;font-weight:bold;color:#222;text-transform:uppercase;} .doc-meta{font-size:12px;color:#444;margin-top:4px;} .section-title{font-size:13px;font-weight:bold;background:#1e3a5f;color:#fff;padding:6px 10px;margin-top:14px;border-radius:2px 2px 0 0;} .data-table{width:100%;border-collapse:collapse;margin-bottom:14px;} .data-table th{background:#f1f4f8;color:#24292e;font-weight:600;text-align:left;padding:7px 10px;border:1px solid #d1d5da;font-size:12px;} .data-table td{padding:7px 10px;border:1px solid #e1e4e8;} .data-table tr:nth-child(even){background:#fbfcfd;} .footer{margin-top:20px;padding-top:10px;border-top:1px solid #d1d5da;font-size:11px;color:#586069;text-align:center;}</style></head><body>");
+
+            sb.AppendLine("<div class='header'><div class='header-left'>");
+            sb.AppendLine($"<div class='brand-title'>{WebUtility.HtmlEncode(business.Name)}</div>");
+            sb.AppendLine($"<div class='brand-sub'>{RenderBrandSub(business)}</div></div>");
+            sb.AppendLine("<div class='header-right'><div class='doc-title'>Full System Operational Report</div>");
+            sb.AppendLine($"<div class='doc-meta'>Period: {WebUtility.HtmlEncode(rangeLabel)}<br/>Generated: {FormatUtcTimestamp(DateTime.UtcNow)}<br/>Report By: {WebUtility.HtmlEncode(printedBy)}</div></div></div>");
+
+            sb.AppendLine("<div class='section-title'>1. CRM, Leads &amp; Appointment Pipeline</div><table class='data-table'><tr><th>Metric</th><th>Count / Value</th><th>Notes</th></tr>");
+            sb.AppendLine($"<tr><td>Registered Active Customers</td><td><strong>{pipe?["totalCustomers"] ?? 0}</strong></td><td>Active customer directory</td></tr>");
+            sb.AppendLine($"<tr><td>Registered Vehicles</td><td><strong>{pipe?["totalVehicles"] ?? 0}</strong></td><td>Customer vehicles on record</td></tr>");
+            sb.AppendLine($"<tr><td>Leads &amp; Inquiries</td><td>{pipe?["totalInquiries"] ?? 0} ({pipe?["convertedInquiries"] ?? 0} converted &bull; {pipe?["inquiryConversionPct"] ?? 0}%)</td><td>Omnichannel inquiry conversion</td></tr>");
+            sb.AppendLine($"<tr><td>Scheduled Appointments</td><td>{pipe?["totalAppointments"] ?? 0} ({pipe?["checkedInAppointments"] ?? 0} checked in / completed)</td><td>Bay &amp; advisor scheduling</td></tr></table>");
+
+            sb.AppendLine("<div class='section-title'>2. Workshop Lifecycle &amp; Execution</div><table class='data-table'><tr><th>Metric</th><th>Value</th><th>Notes</th></tr>");
+            sb.AppendLine($"<tr><td>Job Orders</td><td><strong>{overview?["totalJobOrders"] ?? 0}</strong> total ({overview?["activeJobOrders"] ?? 0} active, {overview?["completedJobOrders"] ?? 0} completed, {overview?["cancelledJobOrders"] ?? 0} cancelled)</td><td>End-to-end job volume</td></tr>");
+            sb.AppendLine($"<tr><td>Service Tasks</td><td>{exec?["completedTasks"] ?? 0} / {exec?["totalTasks"] ?? 0} ({exec?["taskCompletionPercentage"] ?? 0}%)</td><td>Mechanic &amp; detailer execution</td></tr>");
+            sb.AppendLine($"<tr><td>Average Turnaround</td><td>{exec?["averageTurnaroundHours"] ?? 0} Hours</td><td>Intake to completion</td></tr></table>");
+
+            sb.AppendLine("<div class='section-title'>3. Financials, Refunds &amp; Insurance</div><table class='data-table'><tr><th>Category</th><th>Amount / Count</th><th>Notes</th></tr>");
+            sb.AppendLine($"<tr><td>Gross Collections</td><td>PHP {fin?["grossCollections"]?.GetValue<decimal>() ?? 0m:N2}</td><td>Valid non-voided payments</td></tr>");
+            sb.AppendLine($"<tr><td>Refunds Issued</td><td style='color:#dc2626;'>- PHP {fin?["refundsIssued"]?.GetValue<decimal>() ?? 0m:N2}</td><td>Approved customer refunds</td></tr>");
+            sb.AppendLine($"<tr><td><strong>Net Collections</strong></td><td style='color:#16a34a;font-weight:bold;'>PHP {fin?["netCollections"]?.GetValue<decimal>() ?? 0m:N2}</td><td>Realized revenue</td></tr>");
+            sb.AppendLine($"<tr><td>Outstanding Receivables</td><td style='color:#b91c1c;font-weight:bold;'>PHP {fin?["outstandingReceivables"]?.GetValue<decimal>() ?? 0m:N2}</td><td>Unpaid balance on active jobs</td></tr>");
+            sb.AppendLine($"<tr><td>Insurance Claims</td><td>{fin?["approvedInsuranceClaims"] ?? 0} / {fin?["totalInsuranceClaims"] ?? 0} approved (PHP {fin?["approvedInsurerCoverage"]?.GetValue<decimal>() ?? 0m:N2})</td><td>Insurer-covered responsibility</td></tr></table>");
+
+            sb.AppendLine("<div class='section-title'>4. Loyalty, Promotions &amp; Customer Experience</div><table class='data-table'><tr><th>Metric</th><th>Value</th><th>Notes</th></tr>");
+            sb.AppendLine($"<tr><td>Active Promotions &amp; Redemptions</td><td>{loy?["activePromotions"] ?? 0} active &bull; {loy?["promoRedemptions"] ?? 0} redemptions (PHP {loy?["totalPromoDiscounts"]?.GetValue<decimal>() ?? 0m:N2} saved)</td><td>Campaign utilization</td></tr>");
+            sb.AppendLine($"<tr><td>Customer Satisfaction (CSAT)</td><td><strong>{loy?["averageCsatScore"] ?? 5.0} / 5.0</strong> ({loy?["feedbackCount"] ?? 0} ratings)</td><td>Post-service feedback</td></tr>");
+            sb.AppendLine($"<tr><td>Complaints</td><td>{loy?["openComplaints"] ?? 0} open / {loy?["totalComplaints"] ?? 0} total</td><td>Escalation &amp; resolution tracking</td></tr></table>");
+
+            sb.AppendLine("<div class='section-title'>5. Workforce &amp; Branch Coverage</div><table class='data-table'><tr><th>Resource</th><th>Active Count</th><th>Notes</th></tr>");
+            sb.AppendLine($"<tr><td>Active Staff &amp; Technicians</td><td>{wf?["activeStaffCount"] ?? 0}</td><td>Login-backed &amp; shared-bay roster</td></tr>");
+            sb.AppendLine($"<tr><td>Active Branches</td><td>{wf?["activeBranchesCount"] ?? 0}</td><td>Tenant branch locations</td></tr></table>");
+
+            var stats = report["statistics"];
+            if (stats != null)
+            {
+                var ts = stats["ticketStats"];
+                var tat = stats["turnaroundStats"];
+                var anom = stats["anomalies"];
+                string engine = WebUtility.HtmlEncode(stats["dataFrameEngine"]?.ToString() ?? "Microsoft.Data.Analysis");
+                sb.AppendLine($"<div class='section-title'>6. Statistical Analytics ({engine})</div><table class='data-table'><tr><th>Metric</th><th>Value</th><th>Spread / Notes</th></tr>");
+                sb.AppendLine($"<tr><td>Payment Ticket Size</td><td>Mean PHP {ts?["mean"]?.GetValue<double>() ?? 0:N2} &bull; Median PHP {ts?["median"]?.GetValue<double>() ?? 0:N2}</td><td>Min PHP {ts?["min"]?.GetValue<double>() ?? 0:N2} &bull; Max PHP {ts?["max"]?.GetValue<double>() ?? 0:N2} &bull; StdDev PHP {ts?["stdDev"]?.GetValue<double>() ?? 0:N2}</td></tr>");
+                sb.AppendLine($"<tr><td>Workshop Turnaround</td><td>Mean {tat?["meanHours"]?.GetValue<double>() ?? 0:0.#}h &bull; Median {tat?["medianHours"]?.GetValue<double>() ?? 0:0.#}h &bull; P90 {tat?["p90Hours"]?.GetValue<double>() ?? 0:0.#}h</td><td>Min {tat?["minHours"]?.GetValue<double>() ?? 0:0.#}h &bull; Max {tat?["maxHours"]?.GetValue<double>() ?? 0:0.#}h</td></tr>");
+                sb.AppendLine($"<tr><td>Detected Outliers</td><td colspan='2'>{WebUtility.HtmlEncode(anom?["summary"]?.ToString() ?? "No statistical outliers detected.")}</td></tr></table>");
+            }
+
+            sb.AppendLine($"<div class='footer'>Full System Operational Report &bull; {WebUtility.HtmlEncode(business.Name)} &bull; Printed {FormatUtcTimestamp(DateTime.UtcNow)}</div></body></html>");
+            return sb.ToString();
+        }
+
         public static string BuildPlatformSummaryReportHtml(System.Text.Json.Nodes.JsonObject report, string generatedBy)
         {
             var totals = report["platformTotals"]?.AsObject();
             var rows = report["tenantSummaries"]?.AsArray();
             var adoption = report["moduleAdoption"]?.AsArray();
+            string rangeLabel = report["rangeLabel"]?.ToString() ?? "Last 30 Days";
 
             var sb = new StringBuilder();
             sb.AppendLine("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>");
             sb.AppendLine("<title>Platform-Wide SuperAdmin Summary Report</title>");
             sb.AppendLine("<style>body{font-family:'Segoe UI',Arial,sans-serif;margin:24px;color:#1e293b;font-size:13px;} h1{margin:0;color:#142235;font-size:20px;} .meta{color:#64748b;margin:4px 0 16px;} .kpi-row{display:flex;gap:10px;margin-bottom:18px;} .kpi{flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:10px;background:#f8fafc;} .kpi .lbl{font-size:11px;color:#64748b;text-transform:uppercase;font-weight:bold;} .kpi .val{font-size:18px;font-weight:bold;color:#0f172a;margin-top:4px;} h2{font-size:14px;color:#1e3a5f;border-bottom:2px solid #1e3a5f;padding-bottom:4px;margin-top:20px;} table{width:100%;border-collapse:collapse;margin-top:8px;} th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;font-size:12px;} th{background:#1e3a5f;color:#fff;} tr:nth-child(even){background:#f8fafc;} .footer{margin-top:24px;font-size:11px;color:#64748b;text-align:center;}</style></head><body>");
             sb.AppendLine("<h1>RevCare Auto Hub CRM — Platform-Wide Summary Report (As a Whole)</h1>");
-            sb.AppendLine($"<div class='meta'>Generated by: <strong>{WebUtility.HtmlEncode(generatedBy)}</strong> &bull; {FormatUtcTimestamp(DateTime.UtcNow)}</div>");
+            sb.AppendLine($"<div class='meta'>Period: <strong>{WebUtility.HtmlEncode(rangeLabel)}</strong> &bull; Generated by: <strong>{WebUtility.HtmlEncode(generatedBy)}</strong> &bull; {FormatUtcTimestamp(DateTime.UtcNow)}</div>");
 
             sb.AppendLine("<div class='kpi-row'>");
             sb.AppendLine($"<div class='kpi'><div class='lbl'>Total Tenants</div><div class='val'>{totals?["totalTenants"]} ({totals?["readyTenants"]} Ready)</div></div>");
@@ -600,13 +683,14 @@ namespace CRM_Revcare_
             var mods = report["moduleStatus"]?.AsArray();
             var feats = report["featureStatus"]?.AsArray();
             var roles = report["roleBreakdown"]?.AsArray();
+            string rangeLabel = report["rangeLabel"]?.ToString() ?? "Last 30 Days";
 
             var sb = new StringBuilder();
             sb.AppendLine("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>");
             sb.AppendLine($"<title>Tenant Governance Report - {WebUtility.HtmlEncode(t?["displayName"]?.ToString())}</title>");
             sb.AppendLine("<style>body{font-family:'Segoe UI',Arial,sans-serif;margin:24px;color:#1e293b;font-size:13px;} h1{margin:0;color:#142235;font-size:20px;} .meta{color:#64748b;margin:4px 0 16px;} .kpi-row{display:flex;gap:10px;margin-bottom:18px;} .kpi{flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:10px;background:#f8fafc;} .kpi .lbl{font-size:11px;color:#64748b;text-transform:uppercase;font-weight:bold;} .kpi .val{font-size:17px;font-weight:bold;color:#0f172a;margin-top:4px;} h2{font-size:14px;color:#1e3a5f;border-bottom:2px solid #1e3a5f;padding-bottom:4px;margin-top:20px;} table{width:100%;border-collapse:collapse;margin-top:8px;} th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;font-size:12px;} th{background:#1e3a5f;color:#fff;} tr:nth-child(even){background:#f8fafc;} .footer{margin-top:24px;font-size:11px;color:#64748b;text-align:center;}</style></head><body>");
             sb.AppendLine($"<h1>Tenant Report: {WebUtility.HtmlEncode(t?["displayName"]?.ToString())} ({WebUtility.HtmlEncode(t?["tenantId"]?.ToString())})</h1>");
-            sb.AppendLine($"<div class='meta'>Plan: <strong>{WebUtility.HtmlEncode(t?["currentPlanId"]?.ToString())}</strong> &bull; Status: <strong>{WebUtility.HtmlEncode(t?["status"]?.ToString())}</strong> &bull; DB: <strong>{((tel?["dbReachable"]?.GetValue<bool>() ?? false) ? "Connected" : "Unreachable")}</strong> &bull; Generated by {WebUtility.HtmlEncode(generatedBy)} at {FormatUtcTimestamp(DateTime.UtcNow)}</div>");
+            sb.AppendLine($"<div class='meta'>Period: <strong>{WebUtility.HtmlEncode(rangeLabel)}</strong> &bull; Plan: <strong>{WebUtility.HtmlEncode(t?["currentPlanId"]?.ToString())}</strong> &bull; Status: <strong>{WebUtility.HtmlEncode(t?["status"]?.ToString())}</strong> &bull; DB: <strong>{((tel?["dbReachable"]?.GetValue<bool>() ?? false) ? "Connected" : "Unreachable")}</strong> &bull; Generated by {WebUtility.HtmlEncode(generatedBy)} at {FormatUtcTimestamp(DateTime.UtcNow)}</div>");
 
             sb.AppendLine("<div class='kpi-row'>");
             sb.AppendLine($"<div class='kpi'><div class='lbl'>Active Staff</div><div class='val'>{tel?["activeStaffCount"]}</div></div>");
@@ -652,6 +736,193 @@ namespace CRM_Revcare_
             }
             sb.AppendLine("</table>");
             sb.AppendLine("<div class='footer'>SuperAdmin Per-Tenant Governance Report &bull; RevCare Auto Hub CRM</div></body></html>");
+            return sb.ToString();
+        }
+
+        public static string BuildPlatformSubscriptionReportHtml(System.Text.Json.Nodes.JsonObject overview, string generatedBy)
+        {
+            var kpis = overview["kpis"]?.AsObject();
+            var subs = overview["subscribers"]?.AsArray();
+            var plans = overview["planBreakdown"]?.AsArray();
+            var pays = overview["payments"]?.AsArray();
+
+            decimal mrr = kpis?["mrr"]?.GetValue<decimal>() ?? 0m;
+            decimal arr = kpis?["arr"]?.GetValue<decimal>() ?? 0m;
+            decimal collected = kpis?["totalCollectedIncome"]?.GetValue<decimal>() ?? 0m;
+            int activeSubs = kpis?["activeSubscribers"]?.GetValue<int>() ?? 0;
+            int totalTenants = kpis?["totalTenants"]?.GetValue<int>() ?? 0;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>");
+            sb.AppendLine("<title>SuperAdmin Platform Subscriptions &amp; Income Report</title>");
+            sb.AppendLine("<style>body{font-family:'Segoe UI',Arial,sans-serif;margin:24px;color:#1e293b;font-size:13px;} h1{margin:0;color:#142235;font-size:20px;} .meta{color:#64748b;margin:4px 0 16px;} .kpi-row{display:flex;gap:10px;margin-bottom:18px;} .kpi{flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:10px;background:#f8fafc;} .kpi .lbl{font-size:11px;color:#64748b;text-transform:uppercase;font-weight:bold;} .kpi .val{font-size:18px;font-weight:bold;color:#0f172a;margin-top:4px;} h2{font-size:14px;color:#1e3a5f;border-bottom:2px solid #1e3a5f;padding-bottom:4px;margin-top:20px;} table{width:100%;border-collapse:collapse;margin-top:8px;} th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;font-size:12px;} th{background:#1e3a5f;color:#fff;} tr:nth-child(even){background:#f8fafc;} .footer{margin-top:24px;font-size:11px;color:#64748b;text-align:center;}</style></head><body>");
+            sb.AppendLine("<h1>RevCare Auto Hub CRM — SuperAdmin Subscriptions &amp; Income Report</h1>");
+            sb.AppendLine($"<div class='meta'>Scope: <strong>Whole Platform (All Subscribers)</strong> &bull; Generated by: <strong>{WebUtility.HtmlEncode(generatedBy)}</strong> &bull; {FormatUtcTimestamp(DateTime.UtcNow)}</div>");
+
+            sb.AppendLine("<div class='kpi-row'>");
+            sb.AppendLine($"<div class='kpi'><div class='lbl'>Monthly Recurring Revenue</div><div class='val'>PHP {mrr:N2}</div></div>");
+            sb.AppendLine($"<div class='kpi'><div class='lbl'>Annual Run Rate</div><div class='val'>PHP {arr:N2}</div></div>");
+            sb.AppendLine($"<div class='kpi'><div class='lbl'>Total Collected Income</div><div class='val'>PHP {collected:N2}</div></div>");
+            sb.AppendLine($"<div class='kpi'><div class='lbl'>Active Paid Subscribers</div><div class='val'>{activeSubs} / {totalTenants}</div></div>");
+            sb.AppendLine("</div>");
+
+            sb.AppendLine("<h2>1. Active &amp; Provisioned Subscribers (Per Tenant)</h2><table><tr><th>Tenant ID</th><th>Subscriber</th><th>Code</th><th>Plan</th><th>Cycle</th><th>Monthly Rate</th><th>Status</th><th>Renewal Date</th><th>Total Paid</th></tr>");
+            if (subs != null)
+            {
+                foreach (var item in subs)
+                {
+                    if (item is not System.Text.Json.Nodes.JsonObject s) continue;
+                    string renewal = s["endDateUtc"] != null && DateTime.TryParse(s["endDateUtc"]!.ToString(), out var rdt) ? rdt.ToLocalTime().ToString("yyyy-MM-dd") : "Auto-Monthly";
+                    sb.AppendLine($"<tr><td>{WebUtility.HtmlEncode(s["tenantId"]?.ToString())}</td><td><strong>{WebUtility.HtmlEncode(s["displayName"]?.ToString())}</strong></td><td>{WebUtility.HtmlEncode(s["companyCode"]?.ToString())}</td><td>{WebUtility.HtmlEncode(s["planId"]?.ToString())} ({WebUtility.HtmlEncode(s["planName"]?.ToString())})</td><td>{WebUtility.HtmlEncode(s["billingCycle"]?.ToString())}</td><td>PHP {s["monthlyRate"]?.GetValue<decimal>() ?? 0m:N2}</td><td>{WebUtility.HtmlEncode(s["subscriptionStatus"]?.ToString())}</td><td>{renewal}</td><td>PHP {s["totalPaid"]?.GetValue<decimal>() ?? 0m:N2}</td></tr>");
+                }
+            }
+            sb.AppendLine("</table>");
+
+            sb.AppendLine("<h2>2. Plan Pricing &amp; Revenue Breakdown</h2><table><tr><th>Plan</th><th>Monthly Price</th><th>Subscribers</th><th>MRR</th><th>Collected Total</th></tr>");
+            if (plans != null)
+            {
+                foreach (var item in plans)
+                {
+                    if (item is not System.Text.Json.Nodes.JsonObject p) continue;
+                    sb.AppendLine($"<tr><td>{WebUtility.HtmlEncode(p["planId"]?.ToString())}</td><td>PHP {p["monthlyPrice"]?.GetValue<decimal>() ?? 0m:N2}</td><td>{p["subscriberCount"]}</td><td>PHP {p["monthlyRevenue"]?.GetValue<decimal>() ?? 0m:N2}</td><td>PHP {p["collectedTotal"]?.GetValue<decimal>() ?? 0m:N2}</td></tr>");
+                }
+            }
+            sb.AppendLine("</table>");
+
+            sb.AppendLine("<h2>3. SuperAdmin Income Ledger (Subscription Payments)</h2><table><tr><th>Ref No</th><th>Subscriber</th><th>Plan</th><th>Cycle</th><th>Amount Paid</th><th>Method</th><th>Paid Date</th><th>Recorded By</th></tr>");
+            if (pays != null)
+            {
+                foreach (var item in pays)
+                {
+                    if (item is not System.Text.Json.Nodes.JsonObject p) continue;
+                    string paidDate = p["paidAtUtc"] != null && DateTime.TryParse(p["paidAtUtc"]!.ToString(), out var pdt) ? pdt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "";
+                    sb.AppendLine($"<tr><td>{WebUtility.HtmlEncode(p["referenceNo"]?.ToString())}</td><td>{WebUtility.HtmlEncode(p["tenantName"]?.ToString())}</td><td>{WebUtility.HtmlEncode(p["planId"]?.ToString())}</td><td>{WebUtility.HtmlEncode(p["billingCycle"]?.ToString())}</td><td>PHP {p["amountPaid"]?.GetValue<decimal>() ?? 0m:N2}</td><td>{WebUtility.HtmlEncode(p["paymentMethod"]?.ToString())}</td><td>{paidDate}</td><td>{WebUtility.HtmlEncode(p["recordedBy"]?.ToString())}</td></tr>");
+                }
+            }
+            sb.AppendLine("</table>");
+            sb.AppendLine("<div class='footer'>SuperAdmin Subscription &amp; Revenue Report &bull; RevCare Auto Hub CRM</div></body></html>");
+            return sb.ToString();
+        }
+
+        public static string BuildSingleTenantSubscriptionReportHtml(
+            System.Text.Json.Nodes.JsonObject subscriber,
+            IReadOnlyList<System.Text.Json.Nodes.JsonObject> payments,
+            decimal platformTotalCollected,
+            string generatedBy)
+        {
+            string tid = subscriber["tenantId"]?.ToString() ?? "";
+            string name = subscriber["displayName"]?.ToString() ?? tid;
+            string code = subscriber["companyCode"]?.ToString() ?? "";
+            string plan = $"{subscriber["planId"]} — {subscriber["planName"]}";
+            string cycle = subscriber["billingCycle"]?.ToString() ?? "Monthly";
+            string status = subscriber["subscriptionStatus"]?.ToString() ?? "";
+            decimal monthlyRate = subscriber["monthlyRate"]?.GetValue<decimal>() ?? 0m;
+            decimal totalPaid = subscriber["totalPaid"]?.GetValue<decimal>() ?? 0m;
+            double sharePct = platformTotalCollected > 0m ? Math.Round((double)(totalPaid / platformTotalCollected * 100m), 1) : 0.0;
+            string start = subscriber["startDateUtc"] != null && DateTime.TryParse(subscriber["startDateUtc"]!.ToString(), out var sdt) ? sdt.ToLocalTime().ToString("yyyy-MM-dd") : "";
+            string renewal = subscriber["endDateUtc"] != null && DateTime.TryParse(subscriber["endDateUtc"]!.ToString(), out var rdt) ? rdt.ToLocalTime().ToString("yyyy-MM-dd") : "Auto-Monthly";
+
+            var sb = new StringBuilder();
+            sb.AppendLine("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>");
+            sb.AppendLine($"<title>Tenant Subscription Statement - {WebUtility.HtmlEncode(name)}</title>");
+            sb.AppendLine("<style>body{font-family:'Segoe UI',Arial,sans-serif;margin:24px;color:#1e293b;font-size:13px;} h1{margin:0;color:#142235;font-size:20px;} .meta{color:#64748b;margin:4px 0 16px;} .kpi-row{display:flex;gap:10px;margin-bottom:18px;} .kpi{flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:10px;background:#f8fafc;} .kpi .lbl{font-size:11px;color:#64748b;text-transform:uppercase;font-weight:bold;} .kpi .val{font-size:17px;font-weight:bold;color:#0f172a;margin-top:4px;} h2{font-size:14px;color:#1e3a5f;border-bottom:2px solid #1e3a5f;padding-bottom:4px;margin-top:20px;} table{width:100%;border-collapse:collapse;margin-top:8px;} th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;font-size:12px;} th{background:#1e3a5f;color:#fff;} tr:nth-child(even){background:#f8fafc;} .footer{margin-top:24px;font-size:11px;color:#64748b;text-align:center;}</style></head><body>");
+            sb.AppendLine($"<h1>Tenant Subscription &amp; Billing Statement: {WebUtility.HtmlEncode(name)} ({WebUtility.HtmlEncode(tid)})</h1>");
+            sb.AppendLine($"<div class='meta'>Code: <strong>{WebUtility.HtmlEncode(code)}</strong> &bull; Plan: <strong>{WebUtility.HtmlEncode(plan)}</strong> &bull; Status: <strong>{WebUtility.HtmlEncode(status)}</strong> &bull; Start: <strong>{start}</strong> &bull; Renewal: <strong>{renewal}</strong> &bull; Generated by {WebUtility.HtmlEncode(generatedBy)} at {FormatUtcTimestamp(DateTime.UtcNow)}</div>");
+
+            sb.AppendLine("<div class='kpi-row'>");
+            sb.AppendLine($"<div class='kpi'><div class='lbl'>Current Monthly Rate</div><div class='val'>PHP {monthlyRate:N2}</div></div>");
+            sb.AppendLine($"<div class='kpi'><div class='lbl'>Billing Cycle</div><div class='val'>{WebUtility.HtmlEncode(cycle)}</div></div>");
+            sb.AppendLine($"<div class='kpi'><div class='lbl'>Total Paid to Platform</div><div class='val'>PHP {totalPaid:N2}</div></div>");
+            sb.AppendLine($"<div class='kpi'><div class='lbl'>Platform Income Share</div><div class='val'>{sharePct:0.#}% ({payments.Count} Payments)</div></div>");
+            sb.AppendLine("</div>");
+
+            sb.AppendLine("<h2>1. Subscription Payment History</h2><table><tr><th>Ref No</th><th>Plan</th><th>Cycle</th><th>Amount Paid</th><th>Method</th><th>Paid Date</th><th>Recorded By</th><th>Notes</th></tr>");
+            if (payments.Count == 0)
+            {
+                sb.AppendLine("<tr><td colspan='8'>No recorded subscription payments for this tenant yet.</td></tr>");
+            }
+            else
+            {
+                foreach (var p in payments)
+                {
+                    string paidDate = p["paidAtUtc"] != null && DateTime.TryParse(p["paidAtUtc"]!.ToString(), out var pdt) ? pdt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "";
+                    sb.AppendLine($"<tr><td>{WebUtility.HtmlEncode(p["referenceNo"]?.ToString())}</td><td>{WebUtility.HtmlEncode(p["planId"]?.ToString())}</td><td>{WebUtility.HtmlEncode(p["billingCycle"]?.ToString())}</td><td>PHP {p["amountPaid"]?.GetValue<decimal>() ?? 0m:N2}</td><td>{WebUtility.HtmlEncode(p["paymentMethod"]?.ToString())}</td><td>{paidDate}</td><td>{WebUtility.HtmlEncode(p["recordedBy"]?.ToString())}</td><td>{WebUtility.HtmlEncode(p["notes"]?.ToString())}</td></tr>");
+                }
+            }
+            sb.AppendLine("</table>");
+            sb.AppendLine("<div class='footer'>SuperAdmin Per-Tenant Subscription Statement &bull; RevCare Auto Hub CRM</div></body></html>");
+            return sb.ToString();
+        }
+
+        public static string BuildTermsPolicyHtml(string tenantDisplayName, System.Text.Json.Nodes.JsonObject policy, string printedBy)
+        {
+            string biz = string.IsNullOrWhiteSpace(tenantDisplayName) ? "RevCare Auto Hub" : tenantDisplayName.Trim();
+            string ver = policy["version"]?.ToString() ?? "v1.0";
+            string title = policy["title"]?.ToString() ?? "Standard Workshop Terms & Conditions";
+            bool isAct = policy["isActive"]?.GetValue<bool>() ?? false;
+            string statusText = isAct ? "ACTIVE POLICY" : "ARCHIVED VERSION";
+            string published = "Default Policy";
+            if (DateTime.TryParse(policy["publishedAtUtc"]?.ToString(), out var dtUtc))
+                published = dtUtc.ToLocalTime().ToString("dd MMM yyyy, h:mm tt");
+
+            var sb = new StringBuilder();
+            sb.AppendLine("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>");
+            sb.AppendLine($"<title>{WebUtility.HtmlEncode(title)} ({WebUtility.HtmlEncode(ver)})</title>");
+            sb.AppendLine("<style>");
+            sb.AppendLine("  * { box-sizing: border-box; }");
+            sb.AppendLine("  body { font-family: 'Segoe UI', Arial, sans-serif; margin: 28px; color: #1e293b; font-size: 13.5px; line-height: 1.55; }");
+            sb.AppendLine("  .doc-header { border-bottom: 3px solid #1e3a5f; padding-bottom: 14px; margin-bottom: 18px; display: table; width: 100%; }");
+            sb.AppendLine("  .h-left { display: table-cell; vertical-align: top; width: 65%; }");
+            sb.AppendLine("  .h-right { display: table-cell; vertical-align: top; text-align: right; width: 35%; }");
+            sb.AppendLine("  .biz { font-size: 20px; font-weight: bold; color: #1e3a5f; margin: 0 0 4px; }");
+            sb.AppendLine("  .policy-title { font-size: 15px; font-weight: bold; color: #0f172a; margin: 0; }");
+            sb.AppendLine($"  .pill {{ display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: bold; background: {(isAct ? "#dcfce7" : "#f1f5f9")}; color: {(isAct ? "#166534" : "#475569")}; }}");
+            sb.AppendLine("  .meta { font-size: 11.5px; color: #64748b; margin-top: 6px; }");
+            sb.AppendLine("  .section-bar { background: #1e3a5f; color: #fff; font-weight: bold; padding: 7px 12px; font-size: 13px; border-radius: 3px 3px 0 0; }");
+            sb.AppendLine("  .clauses-box { border: 1px solid #cbd5e1; border-top: none; padding: 14px 18px; background: #fff; }");
+            sb.AppendLine("  .clause { padding: 8px 0; border-bottom: 1px solid #f1f5f9; }");
+            sb.AppendLine("  .clause:last-child { border-bottom: none; }");
+            sb.AppendLine("  .ack-box { margin-top: 24px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 14px 18px; background: #f8fafc; page-break-inside: avoid; }");
+            sb.AppendLine("  .ack-title { font-size: 12px; font-weight: bold; text-transform: uppercase; color: #1e3a5f; margin-bottom: 8px; }");
+            sb.AppendLine("  .sig-row { display: table; width: 100%; margin-top: 22px; }");
+            sb.AppendLine("  .sig-col { display: table-cell; width: 33%; padding-right: 18px; }");
+            sb.AppendLine("  .sig-line { border-top: 1px solid #334155; padding-top: 4px; font-size: 11px; color: #475569; }");
+            sb.AppendLine("  .footer { margin-top: 22px; font-size: 11px; color: #64748b; text-align: center; }");
+            sb.AppendLine("</style></head><body>");
+
+            sb.AppendLine("<div class='doc-header'>");
+            sb.AppendLine($"  <div class='h-left'><div class='biz'>{WebUtility.HtmlEncode(biz)}</div><div class='policy-title'>{WebUtility.HtmlEncode(ver)} &mdash; {WebUtility.HtmlEncode(title)}</div></div>");
+            sb.AppendLine($"  <div class='h-right'><span class='pill'>{statusText}</span><div class='meta'>Effective / Published: <strong>{WebUtility.HtmlEncode(published)}</strong><br/>Printed: {FormatUtcTimestamp(DateTime.UtcNow)}<br/>By: {WebUtility.HtmlEncode(printedBy)}</div></div>");
+            sb.AppendLine("</div>");
+
+            sb.AppendLine("<div class='section-bar'>Workshop Terms &amp; Policy Clauses</div>");
+            sb.AppendLine("<div class='clauses-box'>");
+            var clauses = policy["terms"] as System.Text.Json.Nodes.JsonArray;
+            if (clauses == null || clauses.Count == 0)
+            {
+                sb.AppendLine("  <div class='clause'>No policy clauses recorded.</div>");
+            }
+            else
+            {
+                int n = 1;
+                foreach (var c in clauses)
+                {
+                    string raw = c?.ToString() ?? "";
+                    string line = System.Text.RegularExpressions.Regex.IsMatch(raw.TrimStart(), @"^\d+\.") ? raw.Trim() : $"{n}. {raw.Trim()}";
+                    sb.AppendLine($"  <div class='clause'>{WebUtility.HtmlEncode(line)}</div>");
+                    n++;
+                }
+            }
+            sb.AppendLine("</div>");
+
+            sb.AppendLine("<div class='ack-box'>");
+            sb.AppendLine($"  <div class='ack-title'>Customer Acknowledgment ({WebUtility.HtmlEncode(ver)})</div>");
+            sb.AppendLine("  <div>I acknowledge that I have read, understood, and agreed to the workshop terms and conditions stated above.</div>");
+            sb.AppendLine("  <div class='sig-row'><div class='sig-col'><div class='sig-line'>Customer Printed Name</div></div><div class='sig-col'><div class='sig-line'>Customer Signature</div></div><div class='sig-col'><div class='sig-line'>Date / Plate No. / Job Ref</div></div></div>");
+            sb.AppendLine("</div>");
+
+            sb.AppendLine($"<div class='footer'>{WebUtility.HtmlEncode(biz)} &bull; Official Workshop Terms &amp; Conditions ({WebUtility.HtmlEncode(ver)})</div>");
+            sb.AppendLine("</body></html>");
             return sb.ToString();
         }
     }

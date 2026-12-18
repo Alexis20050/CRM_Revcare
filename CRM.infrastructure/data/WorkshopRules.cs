@@ -297,7 +297,7 @@ public sealed class WorkshopRules(DbContext context, string auditActor)
                     !ChangeTracker.Entries<Complaint>().Any(c => c.Entity.SourceFeedback == feedback))
                     Complaints.Add(new Complaint { SourceFeedback = feedback, JobOrderId = feedback.JobOrderId,
                         ComplaintType = "Low-rating follow-up", Description = "Urgent follow-up for feedback rated " + feedback.RatingScore + "/5. " + feedback.AreasForImprovement,
-                        IsUrgent = true, ResolutionStatus = "Open" });
+                        IsUrgent = true, ResolutionStatus = "Open", BranchId = feedback.BranchId ?? 1 });
             }
         }
         // Validate aggregate amounts including this save's payment changes.

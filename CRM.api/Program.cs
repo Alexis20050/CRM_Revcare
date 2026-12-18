@@ -121,6 +121,7 @@ app.Use(async (context, next) =>
                     ?? context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
                     ?? "Unknown";
                 db.AuditActor = auditUser;
+                db.AuditBranchId = TenantPermissions.GetUserBranchId(context.User);
                 var masterDb = context.RequestServices.GetRequiredService<PlatformMasterDbContext>();
                 db.StaffValidator = (userId) =>
                 {

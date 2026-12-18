@@ -91,7 +91,7 @@ class Program
             SearchableComboBoxHelper.Attach(pickerHost, cb, new[] { new TenantChoice("1", "Juan Dela Cruz"), new TenantChoice("2", "Maria Santos") }, "Select Customer");
             pickerHost.Show();
             Application.DoEvents();
-            bool hasSelectBtn = tlp.Controls.OfType<Control>().SelectMany(c => c.Controls.OfType<Button>()).Any(b => b.Text.Contains("Select"));
+            bool hasSelectBtn = tlp.Controls.OfType<Control>().SelectMany(c => c.Controls.OfType<Control>()).Any(b => b.Text.Contains("Select"));
             if (!hasSelectBtn) throw new Exception("SearchableComboBoxHelper did not attach the Select modal button.");
             pickerHost.Close();
         }
@@ -149,8 +149,8 @@ class Program
         Console.WriteLine("PASS: 25-entry pagination, page-size selector, multi-page sorting, and Archived Only / Restore verified.");
         var ownerNav = Field<FlowLayoutPanel>(ownerWs, "navigation");
         var ownerMenus = ownerNav.Controls.OfType<RadioButton>().Where(b => b.Visible).ToList();
-        if (ownerMenus.Count != 6)
-            throw new Exception($"Expected 6 main transaction modules, got {ownerMenus.Count}: {string.Join(", ", ownerMenus.Select(m => m.Text))}");
+        if (ownerMenus.Count != 7)
+            throw new Exception($"Expected 7 main transaction modules, got {ownerMenus.Count}: {string.Join(", ", ownerMenus.Select(m => m.Text))}");
         if (ownerMenus.Any(b => b.Text.Contains("Appointment", StringComparison.OrdinalIgnoreCase)))
             throw new Exception("Appointments module must be completely removed from UI navigation.");
         using (var detailsDlg = new TenantRecordDetailsDialogForm())
@@ -316,14 +316,193 @@ class Program
         Console.WriteLine("PASS: JobOrderDetailsDialogForm 5-tab layout, contextual Start Work/Complete Job/Record Payment, and PaymentDetailsDialogForm verified.");
         using (var actionsControl = new BusinessActionsControl(api))
         using (var retentionControl = new CustomerRetentionControl(api))
-        using (var biControl = new BusinessIntelligenceControl(api, (_, _) => { }, () => Task.CompletedTask))
+        using (var biControl = new BusinessIntelligenceControl(api, (_, _) => { }, (_, _, _) => Task.CompletedTask))
         {
             actionsControl.CreateControl();
             retentionControl.CreateControl();
             biControl.CreateControl();
         }
-        Console.WriteLine("PASS: Designer forms and administration dialogs open cleanly without errors.");
+        using (var previewLong = new ReportPreviewDialogForm(
+            "Operational Executive Summary — Last 10 Days (NORTH — RevCare C - North Hub)",
+            "<html><head></head><body><h1>Summary</h1></body></html>"))
+        {
+            previewLong.Width = 780;
+            previewLong.Show();
+            Application.DoEvents();
+            var lblTitle = Field<Label>(previewLong, "lblTitle");
+            var btnPrint = Field<Button>(previewLong, "btnPrint");
+            if (lblTitle.Right > btnPrint.Left)
+                throw new Exception($"ReportPreviewDialogForm title ({lblTitle.Right}) overlaps Print button ({btnPrint.Left}).");
+            previewLong.Close();
+        }
+        using (var apptHost = new Form { Width = 1040, Height = 640 })
+        using (var apptCtrl = new ManageAppointmentsControl(ownerApi))
+        {
+            apptCtrl.Dock = DockStyle.Fill;
+            apptHost.Controls.Add(apptCtrl);
+            apptHost.Show();
+            var loadTask = apptCtrl.LoadAsync();
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while ((!loadTask.IsCompleted || Field<ComboBox>(apptCtrl, "cmbVehicle").Items.Count == 0) && DateTime.UtcNow < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(15);
+            }
+            loadTask.GetAwaiter().GetResult();
+            var cmbCust = Field<ComboBox>(apptCtrl, "cmbCustomer");
+            var cmbVeh = Field<ComboBox>(apptCtrl, "cmbVehicle");
+            if (cmbCust.SelectedItem is not TenantChoice || cmbVeh.Items.Count == 0)
+                throw new Exception("ManageAppointmentsControl failed to bind TenantChoice customer and vehicles cleanly.");
+            Field<TextBox>(apptCtrl, "txtService").Text = "40k km PMS + Brake Inspection";
+            var bookBtn = FindButtons(apptCtrl).First(b => b.Text == "Schedule Appointment");
+            bookBtn.PerformClick();
+            var postDeadline = DateTime.UtcNow.AddSeconds(3);
+            while (!OwnerTaskStub.AppointmentCreated && DateTime.UtcNow < postDeadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(15);
+            }
+            if (!OwnerTaskStub.AppointmentCreated)
+                throw new Exception("ManageAppointmentsControl failed to submit POST /crm/appointments with SearchableComboBoxHelper binding.");
+            apptHost.Close();
+        }
+        using (var apptDlg = new TenantAppointmentsDialogForm(ownerApi, prefillCustomerId: 1, prefillVehicleId: 1, prefillService: "Alignment Check"))
+        {
+            apptDlg.Show();
+            var dlgDeadline = DateTime.UtcNow.AddSeconds(2);
+            while (Field<ComboBox>(apptDlg, "cmbVehicle").Items.Count == 0 && DateTime.UtcNow < dlgDeadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(15);
+            }
+            if (Field<ComboBox>(apptDlg, "cmbCustomer").SelectedItem is not TenantChoice || Field<ComboBox>(apptDlg, "cmbVehicle").Items.Count == 0)
+                throw new Exception("TenantAppointmentsDialogForm failed to prefill TenantChoice customer and vehicles cleanly.");
+            apptDlg.Close();
+        }
+        using (var advisorApi = new TenantApiClient("https://localhost", new AdvisorBiStub()))
+        {
+            var startup2 = typeof(TenantWorkspaceForm).Assembly.GetType("CRM_Revcare_.Program")!;
+            startup2.GetMethod("AuthenticateBeforeWorkspace", BindingFlags.NonPublic | BindingFlags.Static)!
+                .Invoke(null, new object[] { advisorApi, "c_north_advisor", "test", "tenant-c" });
+            string navigatedPath = null;
+            using var biHost = new Form { Width = 640, Height = 480 };
+            biHost.Show();
+            bool sawRequestForm = false, sawStatusModal = false, sawPendingBadge = false;
+            using var driverTimer = new System.Windows.Forms.Timer { Interval = 40 };
+            driverTimer.Tick += (_, _) =>
+            {
+                foreach (Form f in Application.OpenForms.Cast<Form>().ToList())
+                {
+                    if (f == biHost || !f.Visible) continue;
+                    if (f.Text == "Request BI Action" && !sawRequestForm)
+                    {
+                        sawRequestForm = true;
+                        var reasonBox = FindTextBoxes(f).LastOrDefault();
+                        if (reasonBox != null) reasonBox.Text = "North branch oil change demand rose 18% — propose bundle.";
+                        var submitBtn = FindButtons(f).FirstOrDefault(b => b.Text == "Submit Request");
+                        submitBtn?.PerformClick();
+                    }
+                    else if (f.Text == "BI Action Request" && !sawStatusModal)
+                    {
+                        sawStatusModal = true;
+                        sawPendingBadge = FindLabels(f).Any(l => l.Text == "PENDING APPROVAL");
+                        var viewBtn = FindButtons(f).FirstOrDefault(b => b.Text == "View BI Action Plans");
+                        viewBtn?.PerformClick();
+                    }
+                }
+            };
+            driverTimer.Start();
+            var docTask = PlanBActionDialogs.ShowDocumentBiActionAsync(biHost, advisorApi, onNavigate: (p, _) => navigatedPath = p);
+            var biDeadline = DateTime.UtcNow.AddSeconds(4);
+            while (!docTask.IsCompleted && DateTime.UtcNow < biDeadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(15);
+            }
+            driverTimer.Stop();
+            docTask.GetAwaiter().GetResult();
+            biHost.Close();
+            if (!sawRequestForm || !sawStatusModal || !sawPendingBadge || navigatedPath != "bi-actions")
+                throw new Exception($"Styled BI Action Request modal check failed (form={sawRequestForm}, modal={sawStatusModal}, badge={sawPendingBadge}, nav={navigatedPath}).");
+        }
+        using (var biOwnerApi = new TenantApiClient("https://localhost", new OwnerBiQueueStub()))
+        {
+            var startup3 = typeof(TenantWorkspaceForm).Assembly.GetType("CRM_Revcare_.Program")!;
+            startup3.GetMethod("AuthenticateBeforeWorkspace", BindingFlags.NonPublic | BindingFlags.Static)!
+                .Invoke(null, new object[] { biOwnerApi, "owner", "test", "tenant-c" });
+            using var biHost = new Form { Width = 1140, Height = 720 };
+            using var biActionsCtrl = new BusinessActionsControl(biOwnerApi) { Dock = DockStyle.Fill };
+            biHost.Controls.Add(biActionsCtrl);
+            biHost.Show();
+            var loadActions = biActionsCtrl.LoadAsync();
+            var loadDead = DateTime.UtcNow.AddSeconds(3);
+            while (!loadActions.IsCompleted && DateTime.UtcNow < loadDead) { Application.DoEvents(); Thread.Sleep(15); }
+            loadActions.GetAwaiter().GetResult();
+
+            var mainGrid = Field<DataGridView>(biActionsCtrl, "grid");
+            if (mainGrid.Height < 140)
+                throw new Exception($"BusinessActionsControl main grid too cramped ({mainGrid.Height}px); expected >= 140px without bottom inspector.");
+
+            int pendingGridCount = 0;
+            bool sawPopupQueue = false;
+            using var qTimer = new System.Windows.Forms.Timer { Interval = 40 };
+            qTimer.Tick += (_, _) =>
+            {
+                foreach (Form f in Application.OpenForms.Cast<Form>().ToList())
+                {
+                    if (f == biHost || !f.Visible) continue;
+                    if (f.Text.Contains("Pending BI Action Requests") && !sawPopupQueue)
+                    {
+                        sawPopupQueue = true;
+                        var grids = FindDataGrids(f).ToList();
+                        if (grids.Count > 0) pendingGridCount = grids[0].Rows.Count;
+                        FindButtons(f).FirstOrDefault(b => b.Text == "Close")?.PerformClick();
+                    }
+                }
+            };
+            qTimer.Start();
+            Field<Button>(biActionsCtrl, "btnPendingApprovals").PerformClick();
+            var qDead = DateTime.UtcNow.AddSeconds(3);
+            while (!sawPopupQueue && DateTime.UtcNow < qDead) { Application.DoEvents(); Thread.Sleep(15); }
+            qTimer.Stop();
+            biHost.Close();
+            if (!sawPopupQueue || pendingGridCount != 2)
+                throw new Exception($"Pending BI Approvals pop-up queue check failed (saw={sawPopupQueue}, pendingCount={pendingGridCount}).");
+        }
+        Console.WriteLine("PASS: Designer forms, ManageAppointmentsControl/DialogForm, ReportPreview layout, styled BI Action Request & Pop-Up Queue UI, and administration dialogs verified.");
         Environment.Exit(0);
+    }
+    static IEnumerable<DataGridView> FindDataGrids(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is DataGridView g) yield return g;
+            foreach (var sub in FindDataGrids(c)) yield return sub;
+        }
+    }
+    static IEnumerable<TextBox> FindTextBoxes(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is TextBox tb) yield return tb;
+            foreach (var sub in FindTextBoxes(c)) yield return sub;
+        }
+    }
+    static IEnumerable<Label> FindLabels(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is Label lb) yield return lb;
+            foreach (var sub in FindLabels(c)) yield return sub;
+        }
+    }
+    static IEnumerable<Button> FindButtons(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is Button b) yield return b;
+            foreach (var sub in FindButtons(c)) yield return sub;
+        }
     }
     static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(owner);
     sealed class Stub : HttpMessageHandler
@@ -347,10 +526,19 @@ class Program
     }
     sealed class OwnerTaskStub : HttpMessageHandler
     {
+        public static bool AppointmentCreated { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (request.RequestUri.AbsolutePath.StartsWith("/auth/"))
                 await Task.Delay(10, cancellationToken).ConfigureAwait(false);
+            if (request.Method == HttpMethod.Post && request.RequestUri.AbsolutePath == "/crm/appointments")
+            {
+                AppointmentCreated = true;
+                return new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent("{\"appointmentId\":2,\"status\":\"Scheduled\"}", Encoding.UTF8, "application/json")
+                };
+            }
             string body = request.RequestUri.AbsolutePath switch
             {
                 "/auth/login" => "{\"accessToken\":\"test\"}",
@@ -365,6 +553,8 @@ class Program
                 "/crm/job-orders/10/details" => "{\"overview\":{\"jobOrderId\":10,\"jobReference\":\"JO-00010\",\"estimateNumber\":\"EST-000010\",\"estimateReference\":\"EST-000010\",\"status\":\"In Progress\",\"isArchived\":false,\"customerReference\":\"CUST-000001\",\"customerName\":\"Test A\",\"customerContact\":\"09170000001\",\"vehicleDisplay\":\"Toyota Vios\",\"plateNumber\":\"ABC-123\",\"branchName\":\"Main Branch (MAIN)\",\"assignedMechanic\":\"Alex Cruz\",\"hasRoleLabelMechanicName\":false,\"isMechanicUnresolved\":false,\"createdAt\":\"2026-11-24T01:00:00Z\",\"startedAt\":\"2026-11-24T02:00:00Z\",\"inquiryNotes\":\"Test job\"},\"tasks\":[{\"jobTaskId\":101,\"taskReference\":\"TSK-00101\",\"serviceName\":\"Oil Change\",\"assignedMechanic\":\"Alex Cruz\",\"status\":\"Pending\",\"startedAtUtc\":null,\"finishedAtUtc\":null,\"remarks\":\"Ready\"}],\"taskProgress\":{\"totalTasks\":1,\"completedTasks\":0,\"displayText\":\"0/1 tasks done (0%)\"},\"financials\":{\"totalEstimatedCost\":2000,\"requiredDeposit\":1000,\"remainingDeposit\":0,\"grossPaid\":1000,\"totalRefunded\":0,\"netPaid\":1000,\"collectibleBalance\":1000,\"billingStatusDisplay\":\"Partially paid\",\"hasDepositDeficiency\":false,\"unknownPurposePaymentCount\":0,\"payments\":[],\"refunds\":[],\"cancellations\":[]},\"termsPolicy\":{\"accepted\":true,\"activeVersion\":\"v1.0\",\"title\":\"Standard Workshop Terms\",\"summary\":\"50% deposit policy\",\"acceptances\":[]},\"readiness\":{\"nextWorkflowStage\":\"Completed\",\"canAdvanceStage\":false,\"hasTimestampAnomaly\":false,\"nextStageReadiness\":{\"missingRequirements\":[\"1 service task(s) still unfinished.\"],\"satisfiedRequirements\":[\"Job is In Progress\"]}},\"history\":[{\"occurredAtUtc\":\"2026-11-24T01:00:00Z\",\"eventType\":\"Job Created\",\"actor\":\"Intake\",\"details\":\"Created\"}]}",
                 "/crm/job-orders/13/details" => "{\"overview\":{\"jobOrderId\":13,\"jobReference\":\"JO-00013\",\"estimateNumber\":\"EST-000013\",\"estimateReference\":\"EST-000013\",\"status\":\"In Queue\",\"isArchived\":false,\"customerReference\":\"CUST-000002\",\"customerName\":\"Maria Santos\",\"customerContact\":\"09170000002\",\"vehicleDisplay\":\"Montero 2026\",\"plateNumber\":\"XYZ-2026\",\"branchName\":\"Main Branch (MAIN)\",\"assignedMechanic\":\"Unassigned\",\"hasRoleLabelMechanicName\":false,\"isMechanicUnresolved\":false,\"createdAt\":\"2026-11-25T01:00:00Z\",\"startedAt\":\"0001-01-01T00:00:00\",\"inquiryNotes\":\"Blocked test job\"},\"tasks\":[{\"jobTaskId\":201,\"taskReference\":\"TSK-00201\",\"serviceName\":\"Preventive maintenance\",\"assignedMechanic\":\"Unassigned\",\"status\":\"Pending\",\"startedAtUtc\":null,\"finishedAtUtc\":null,\"remarks\":\"Queued\"}],\"taskProgress\":{\"totalTasks\":1,\"completedTasks\":0,\"displayText\":\"0/1 tasks done (0%)\"},\"financials\":{\"totalEstimatedCost\":5500,\"requiredDeposit\":2750,\"remainingDeposit\":2750,\"grossPaid\":0,\"totalRefunded\":0,\"netPaid\":0,\"collectibleBalance\":5500,\"billingStatusDisplay\":\"Unpaid\",\"hasDepositDeficiency\":false,\"unknownPurposePaymentCount\":0,\"payments\":[],\"refunds\":[],\"cancellations\":[]},\"termsPolicy\":{\"accepted\":false,\"activeVersion\":\"v1.0\",\"title\":\"Standard Workshop Terms\",\"summary\":\"50% deposit policy\",\"acceptances\":[]},\"readiness\":{\"nextWorkflowStage\":\"In Progress\",\"canAdvanceStage\":false,\"hasTimestampAnomaly\":false,\"startWorkReadiness\":{\"isPermitted\":false,\"missingRequirements\":[\"A 50% deposit of ₱2,750.00 is required\"]},\"nextStageReadiness\":{\"missingRequirements\":[\"A 50% deposit of ₱2,750.00 is required\",\"Customer terms acceptance required\"],\"satisfiedRequirements\":[\"Stage is In Queue\"]}},\"history\":[]}",
                 "/crm/payments/501/details" => "{\"paymentSummary\":{\"paymentId\":501,\"receiptReference\":\"RCPT-000501\",\"amountPaid\":2500,\"paymentType\":\"Downpayment\",\"paymentPurpose\":\"Deposit\",\"payerType\":\"Customer\",\"paymentMethod\":\"Cash\",\"allowCustomerCredit\":false,\"createdAt\":\"2026-11-24T01:05:00Z\",\"status\":\"Valid\",\"branchName\":\"Main Branch (MAIN)\",\"rowVersion\":\"AAAAAAAAB9E=\"},\"relatedTransaction\":{\"jobOrderId\":13,\"jobReference\":\"JO-00013\",\"status\":\"In Queue\",\"estimateNumber\":\"EST-000013\",\"customerId\":2,\"customerReference\":\"CUST-000002\",\"customerName\":\"Maria Santos\",\"vehicleDisplay\":\"Montero 2026\",\"totalEstimatedCost\":5500,\"requiredDeposit\":2750,\"grossValidPaid\":2500,\"totalVoided\":0,\"totalRefunded\":0,\"netPaid\":2500,\"remainingDeposit\":250,\"collectibleBalance\":3000,\"settlementStatus\":\"Partially paid\",\"hasDepositDeficiency\":false,\"unknownPurposePaymentCount\":0},\"historyAndCorrections\":{\"isVoided\":false,\"voidReason\":null,\"voidedAtUtc\":null,\"recordedBy\":\"owner\",\"refunds\":[],\"jobPayments\":[{\"paymentId\":501,\"receiptReference\":\"RCPT-000501\",\"paymentType\":\"Downpayment\",\"paymentPurpose\":\"Deposit\",\"paymentMethod\":\"Cash\",\"amountPaid\":2500,\"createdAt\":\"2026-11-24T01:05:00Z\",\"isVoided\":false}]}}",
+                "/crm/vehicles" => "[{\"vehicleId\":1,\"customerId\":1,\"plateNumber\":\"NDA-4821\",\"make\":\"Toyota\",\"model\":\"Vios\"}]",
+                "/crm/appointments" => "[{\"appointmentId\":1,\"customerNameSnapshot\":\"Customer 01\",\"vehicleDetailsSnapshot\":\"Toyota Vios (NDA-4821)\",\"serviceSummary\":\"Preventive Maintenance\",\"scheduledStartUtc\":\"2026-12-16T08:00:00Z\",\"branchId\":1,\"status\":\"Scheduled\",\"convertedJobOrderId\":null}]",
                 "/crm/workshop" => "[{\"jobTaskId\":101,\"jobOrderId\":10,\"customer\":\"Test A\",\"vehicleDetails\":\"Vios\",\"jobStatus\":\"In Progress\",\"serviceId\":\"Oil Change\",\"status\":\"Pending\",\"assignedTo\":\"Alex Cruz\"},{\"jobTaskId\":102,\"jobOrderId\":11,\"customer\":\"Test B\",\"vehicleDetails\":\"Brio\",\"jobStatus\":\"In Progress\",\"serviceId\":\"Oil Change\",\"status\":\"Ongoing\",\"assignedTo\":\"Kevin Santos\"},{\"jobTaskId\":103,\"jobOrderId\":12,\"customer\":\"Test C\",\"vehicleDetails\":\"Civic\",\"jobStatus\":\"Released\",\"serviceId\":\"Brake Service\",\"status\":\"Done\",\"assignedTo\":\"Kevin Santos\"}]",
                 "/master/tenants" => "[{\"tenantId\":\"tenant-a\",\"displayName\":\"Tenant A\",\"connectionKey\":\"TenantA\",\"status\":\"Ready\",\"isActive\":true}]",
                 "/master/tenants/tenant-a/modules" => "[]",
@@ -372,6 +562,43 @@ class Program
                 _ => "[]"
             };
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        }
+    }
+    sealed class AdvisorBiStub : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post && request.RequestUri.AbsolutePath == "/crm/bi/actions")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent("{\"actionId\":202,\"status\":\"Pending Approval\",\"branchCode\":\"NORTH\"}", Encoding.UTF8, "application/json")
+                });
+            }
+            string body = request.RequestUri.AbsolutePath switch
+            {
+                "/auth/login" => "{\"accessToken\":\"test\"}",
+                "/auth/me" => "{\"role\":\"ServiceAdvisor:NORTH\",\"permissions\":[\"Analytics.Read\",\"Customers.Manage\"],\"enabledModules\":[\"Analytics\",\"BusinessActions\"]}",
+                "/crm/staff" => "[{\"userId\":\"u-adv\",\"userName\":\"c_north_advisor\",\"displayName\":\"Camille Navarro\",\"role\":\"ServiceAdvisor:NORTH\",\"isActive\":true}]",
+                _ => "[]"
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
+    }
+    sealed class OwnerBiQueueStub : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string body = request.RequestUri.AbsolutePath switch
+            {
+                "/auth/login" => "{\"accessToken\":\"test\"}",
+                "/auth/me" => "{\"role\":\"OwnerManager\",\"permissions\":[\"Staff.Manage\",\"Analytics.Read\",\"Customers.Manage\"],\"enabledModules\":[\"Analytics\",\"BusinessActions\",\"Branching\"]}",
+                "/crm/branches" => "[{\"branchId\":1,\"branchCode\":\"MAIN\",\"branchName\":\"Main\"},{\"branchId\":2,\"branchCode\":\"NORTH\",\"branchName\":\"North Hub\"}]",
+                "/crm/bi/actions" => "[{\"actionId\":203,\"branchId\":2,\"sourceFinding\":\"Declining revenue\",\"systemAction\":\"Create targeted promotion\",\"targetGroup\":\"General\",\"reason\":\"Launch North Q4 promo\",\"responsibleStaff\":\"c_north_advisor\",\"status\":\"Pending Approval\",\"createdAtUtc\":\"2026-12-16T05:44:00Z\",\"rowVersion\":\"AAAAAAAAB9E=\"},{\"actionId\":201,\"branchId\":1,\"sourceFinding\":\"Low customer retention\",\"systemAction\":\"Create customer follow-up\",\"targetGroup\":\"90-Day Inactive\",\"reason\":\"Follow up dormant VIPs\",\"responsibleStaff\":\"c_main_advisor\",\"status\":\"Pending Approval\",\"createdAtUtc\":\"2026-12-16T04:12:00Z\",\"rowVersion\":\"AAAAAAAAB9I=\"}]",
+                "/crm/bi/actions/evidence" => "{\"retentionTrend\":[],\"csatTrend\":[],\"topServices\":[]}",
+                _ => "[]"
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
         }
     }
 }

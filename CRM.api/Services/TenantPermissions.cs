@@ -38,6 +38,9 @@ public static class TenantPermissions
         return int.TryParse(val, out int bid) ? bid : null;
     }
 
+    public static int ResolveOriginBranchId(ClaimsPrincipal user, int? requestedBranchId = null, int? parentBranchId = null)
+        => GetUserBranchId(user) ?? (parentBranchId is > 0 ? parentBranchId.Value : (requestedBranchId is > 0 ? requestedBranchId.Value : 1));
+
     public static string[] ForRole(string role) => Grants.GetValueOrDefault(ExtractBaseRole(role)) ?? [];
     public static bool Has(ClaimsPrincipal user, string permission) => ForRole(user.FindFirstValue("tenant_role") ?? "").Contains(permission);
     public static bool Technician(ClaimsPrincipal user) => Has(user, "Tasks.UpdateAssigned");
@@ -52,7 +55,7 @@ public static class TenantPermissions
             "customers" => "Customers",
             "vehicles" => "Customers",
             "inquiries" => "Inquiries",
-            "appointments" => "Inquiries",
+            "appointments" => "Appointments",
             "complaints" => "Complaints",
             "feedbacks" => "Feedback",
             "insurance" => "Payments",
@@ -60,7 +63,7 @@ public static class TenantPermissions
             "job-orders" => "JobOrders",
             "estimates" => "JobOrders",
             "cancellations" or "refunds" => "Payments",
-            "terms" => "JobOrders",
+            "terms" => "Terms",
             "reports" => "Payments",
             "job-tasks" or "workshop" or "assignees" => "JobTasks",
             "payments" => "Payments",
@@ -84,7 +87,6 @@ public static class TenantPermissions
             "customers" or "vehicles" when method is "POST" or "PUT" => "Btn.Customers.AddEdit",
             "inquiries" when path.Length == 4 && path[3] == "convert" => "Btn.Inquiries.Convert",
             "estimates" when method == "POST" => "Btn.Inquiries.Convert",
-            "appointments" when method is "POST" or "PUT" => "Btn.Appointments.Manage",
             "job-orders" when path.Length == 4 && path[3] is "archive" or "restore" => "Btn.JobOrders.ArchiveRestore",
             "job-orders" when path.Length == 4 && path[3] == "cancel" => "Btn.JobOrders.Cancel",
             "cancellations" when method == "POST" => "Btn.JobOrders.Cancel",
@@ -123,7 +125,9 @@ public static class TenantPermissions
             "insurance" => method == "GET" ? "Payments.Read" : "Payments.Record",
             "follow-ups" => "Customers.Manage",
             "terms" => method == "GET" ? "Workshop.Read" : "Staff.Manage",
-            "reports" or "analytics" or "bi" => "Reports.Read",
+            "reports" or "analytics" => "Reports.Read",
+            "bi" when path.Length >= 3 && path[2] == "actions" => "Customers.Manage",
+            "bi" => "Reports.Read",
             "retentions" => "Customers.Manage",
             "job-orders" when path.Length == 4 && path[3] is "assignment" or "task-assignments" => "Tasks.Assign",
             "job-orders" when path.Length == 4 && path[3] == "status" => "Workshop.Read",

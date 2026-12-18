@@ -1,7 +1,7 @@
 #nullable enable
 namespace CRM.api;
 
-public sealed record EstimateCreate(int CustomerId, int? VehicleId, string? Notes, List<EstimateLineCreate>? Lines, int? InquiryId = null);
+public sealed record EstimateCreate(int CustomerId, int? VehicleId, string? Notes, List<EstimateLineCreate>? Lines, int? InquiryId = null, int? BranchId = null);
 public sealed record EstimateLineCreate(int? ServiceCatalogId, string Description, decimal Quantity, decimal UnitPrice);
 public sealed record TermsAcceptanceRequest(string? TermsVersion, bool? CustomerAcknowledged = null, string? Notes = null, string? CustomerName = null, string? AcceptanceMethod = null);
 
@@ -33,7 +33,7 @@ public sealed record JobOrderWrite(int CustomerId, string VehicleDetails, decima
 public sealed record TaskWrite(string Status, string Remarks, byte[] RowVersion, string? Pin = null);
 public sealed record PaymentWrite(int JobOrderId, decimal AmountPaid, string PaymentType, string PaymentMethod, bool AllowCustomerCredit, Guid SubmissionId, int? BranchId = null);
 public sealed record PaymentCorrection(decimal AmountPaid, string PaymentType, string PaymentMethod, bool AllowCustomerCredit, byte[] RowVersion);
-public sealed record VoidPayment(string Reason, byte[] RowVersion);
+public sealed record VoidPayment(string Reason, byte[] RowVersion, string? IncidentCategory = null, string? PaidByName = null, string? EvidenceReference = null);
 
 public sealed record JobStatusChange(string Status, byte[] RowVersion);
 public sealed record AssignJob(string UserId, string Reason, byte[] RowVersion, bool OverwriteSplitAssignments = true);
@@ -43,7 +43,7 @@ public sealed record SplitAssignJob(string? JobLeadUserId, string Reason, byte[]
 public sealed record ServiceWrite(string Name, decimal Price, bool IsActive, byte[] RowVersion);
 public sealed record ReviewRequest(string? Result, string? Notes, byte[] RowVersion);
 
-public sealed record CreateStaff(string? Username, string? Password, string DisplayName, string Role, bool AllowOwnerGrant = false, bool CreateLoginAccount = true, string? Pin = null);
-public sealed record UpdateStaff(string DisplayName, string Role, bool IsActive, byte[] RowVersion, bool AllowOwnerGrant = false, string? Pin = null, bool ClearPin = false);
+public sealed record CreateStaff(string? Username, string? Password, string DisplayName, string Role, bool AllowOwnerGrant = false, bool CreateLoginAccount = true, string? Pin = null, string? BranchCode = null, string? FirstName = null, string? LastName = null);
+public sealed record UpdateStaff(string DisplayName, string Role, bool IsActive, byte[] RowVersion, bool AllowOwnerGrant = false, string? Pin = null, bool ClearPin = false, string? BranchCode = null, string? FirstName = null, string? LastName = null);
 public sealed record PromoteOwnerRequest(string Reason, byte[] RowVersion);
 public sealed record ResetPasswordRequest(string NewPassword, byte[]? RowVersion = null);

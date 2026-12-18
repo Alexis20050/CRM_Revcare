@@ -110,10 +110,11 @@ public static class AssignmentReconciliationService
 
     public static async Task<UnresolvedAssignmentReport> ReconcileTenantAsync(TenantCrmDbContext db, PlatformMasterDbContext master, string tenantId)
     {
-        var activeMembers = await master.Memberships.AsNoTracking()
-            .Where(m => m.TenantId == tenantId && m.IsActive &&
-                (m.Role == "LeadMechanic" || m.Role == "AutomotiveMechanic" || m.Role == "DetailingTechnician"))
-            .ToListAsync();
+        var activeMembers = (await master.Memberships.AsNoTracking()
+            .Where(m => m.TenantId == tenantId && m.IsActive)
+            .ToListAsync())
+            .Where(m => MechanicEligibilityService.IsEligibleWorkshopRole(m.Role))
+            .ToList();
 
         var profiles = await db.Staff.AsNoTracking().ToListAsync();
         var staffLookup = (from m in activeMembers

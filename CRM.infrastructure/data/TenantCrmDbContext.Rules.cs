@@ -45,6 +45,10 @@ public partial class TenantCrmDbContext
         new WorkshopRules(this, AuditActor).Validate();
         if (!IsLegacyPrototypeTenantA)
         {
+            foreach (var entry in ChangeTracker.Entries<AuditEntry>().Where(e => e.State == EntityState.Added).ToList())
+            {
+                entry.Entity.BranchId ??= AuditBranchId ?? 1;
+            }
             foreach (var entry in ChangeTracker.Entries<Payment>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToList())
             {
                 var payment = entry.Entity;

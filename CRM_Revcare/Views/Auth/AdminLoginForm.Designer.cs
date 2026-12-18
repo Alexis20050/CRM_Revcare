@@ -50,25 +50,22 @@ namespace CRM_Revcare_
             footerPanel.SuspendLayout();
             SuspendLayout();
 
-            // headerPanel (#142235)
-            headerPanel.BackColor = Color.FromArgb(20, 34, 53);
+            // headerPanel (#0A1E46)
+            headerPanel.BackColor = RevCareTheme.SidebarBg;
             headerPanel.Dock = DockStyle.Top;
             headerPanel.Height = 114;
             headerPanel.Padding = new Padding(32, 22, 32, 18);
+            RevCareLogoRenderer.AttachHeaderAccent(headerPanel);
 
-            brandBadgeLabel.BackColor = Color.FromArgb(37, 99, 235);
-            brandBadgeLabel.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
-            brandBadgeLabel.ForeColor = Color.White;
-            brandBadgeLabel.Location = new Point(32, 24);
+            brandBadgeLabel.Location = new Point(30, 22);
             brandBadgeLabel.Name = "brandBadgeLabel";
-            brandBadgeLabel.Size = new Size(40, 40);
-            brandBadgeLabel.Text = "R";
-            brandBadgeLabel.TextAlign = ContentAlignment.MiddleCenter;
+            brandBadgeLabel.Size = new Size(46, 46);
+            RevCareLogoRenderer.AttachBrandEmblem(brandBadgeLabel);
 
             systemName.AutoSize = true;
             systemName.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
             systemName.ForeColor = Color.White;
-            systemName.Location = new Point(84, 21);
+            systemName.Location = new Point(88, 20);
             systemName.Name = "systemName";
             systemName.Text = "RevCare Auto Hub CRM";
             systemName.UseMnemonic = false;
@@ -76,14 +73,14 @@ namespace CRM_Revcare_
             welcomeLabel.AutoSize = true;
             welcomeLabel.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
             welcomeLabel.ForeColor = Color.FromArgb(203, 213, 225);
-            welcomeLabel.Location = new Point(85, 50);
+            welcomeLabel.Location = new Point(89, 49);
             welcomeLabel.Name = "welcomeLabel";
             welcomeLabel.Text = "Welcome back";
 
             loginTitle.AutoSize = true;
             loginTitle.Font = new Font("Segoe UI", 9F);
             loginTitle.ForeColor = Color.FromArgb(148, 163, 184);
-            loginTitle.Location = new Point(85, 72);
+            loginTitle.Location = new Point(89, 71);
             loginTitle.Name = "loginTitle";
             loginTitle.Text = "Sign in to your workspace";
 

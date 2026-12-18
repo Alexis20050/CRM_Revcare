@@ -60,6 +60,8 @@ public static class MechanicEligibilityService
     {
         if (string.IsNullOrWhiteSpace(role)) return WorkshopRoleType.Unknown;
         string r = role.Trim();
+        int colonIdx = r.IndexOf(':');
+        if (colonIdx > 0) r = r[..colonIdx].Trim();
 
         if (r.Equals("Lead Mechanic", StringComparison.OrdinalIgnoreCase) ||
             r.Equals("LeadMechanic", StringComparison.OrdinalIgnoreCase))

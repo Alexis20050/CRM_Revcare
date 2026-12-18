@@ -7,7 +7,29 @@ namespace CRM.infrastructure.data;
 public sealed class TenantStaff
 {
     [MaxLength(450)] public string UserId { get; set; } = "";
-    [MaxLength(150)] public string DisplayName { get; set; } = "";
+    [MaxLength(80)] public string FirstName { get; set; } = "";
+    [MaxLength(80)] public string LastName { get; set; } = "";
+    public string DisplayName
+    {
+        get => string.IsNullOrWhiteSpace(LastName) ? FirstName.Trim()
+             : string.IsNullOrWhiteSpace(FirstName) ? LastName.Trim()
+             : $"{FirstName.Trim()} {LastName.Trim()}";
+        set
+        {
+            string s = (value ?? "").Trim();
+            int sp = s.IndexOf(' ');
+            if (sp > 0)
+            {
+                FirstName = s[..sp].Trim();
+                LastName = s[(sp + 1)..].Trim();
+            }
+            else
+            {
+                FirstName = s;
+                LastName = "";
+            }
+        }
+    }
     [MaxLength(50)] public string Role { get; set; } = "";
     public bool IsActive { get; set; } = true;
     public bool HasLoginAccount { get; set; } = true;

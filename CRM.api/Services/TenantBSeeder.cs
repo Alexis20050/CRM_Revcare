@@ -124,9 +124,12 @@ internal static class TenantBSeeder
             ("Adrian Gomez", "DetailingTechnician", "5555")
         };
 
+        var existingDirStaffB = (await db.Staff.AsNoTracking().Where(s => !s.HasLoginAccount).ToListAsync())
+            .Select(s => s.DisplayName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var (displayName, role, pin) in directoryRoster)
         {
-            if (!await db.Staff.AnyAsync(s => s.DisplayName == displayName && !s.HasLoginAccount))
+            if (!existingDirStaffB.Contains(displayName))
             {
                 string dirId = Guid.NewGuid().ToString();
                 db.Staff.Add(new TenantStaff
@@ -176,7 +179,9 @@ internal static class TenantBSeeder
             && await db.BusinessActions.CountAsync() >= 200
             && await db.RetentionOutreaches.CountAsync() >= 200
             && await db.Appointments.CountAsync() >= 200
+            && await db.PromotionRedemptions.AnyAsync()
             && existingInsuranceCount >= 200;
+        await BackfillMissingBranchOriginAsync(db);
         if (alreadySeeded200)
             return;
 
@@ -192,11 +197,12 @@ internal static class TenantBSeeder
 
     private static async Task SeedOperationalAndBiDataAsync(TenantCrmDbContext db, DateTime now)
     {
-        var mechStaff = await db.Staff.FirstAsync(s => s.DisplayName == "Derrick Soriano");
-        var dirMech = await db.Staff.FirstAsync(s => s.DisplayName == "Kenneth Ramos");
-        var detStaff = await db.Staff.FirstAsync(s => s.DisplayName == "Nathaniel Cruz");
-        var dirDet = await db.Staff.FirstAsync(s => s.DisplayName == "Adrian Gomez");
-        var leadStaff = await db.Staff.FirstAsync(s => s.DisplayName == "Carlo Evangelista");
+        var allStaffB = await db.Staff.ToListAsync();
+        var mechStaff = allStaffB.First(s => s.DisplayName == "Derrick Soriano");
+        var dirMech = allStaffB.First(s => s.DisplayName == "Kenneth Ramos");
+        var detStaff = allStaffB.First(s => s.DisplayName == "Nathaniel Cruz");
+        var dirDet = allStaffB.First(s => s.DisplayName == "Adrian Gomez");
+        var leadStaff = allStaffB.First(s => s.DisplayName == "Carlo Evangelista");
 
         // 1. Top up Customers & Vehicles to at least 210 (guaranteeing unique FullNames)
         var firstNames = new[] { "Gabriel", "Camille", "Rafael", "Patricia", "Jericho", "Samantha", "Lorenzo", "Angela", "Miguel", "Katrina", "Dominic", "Clarissa", "Tristan", "Beatrice", "Enzo", "Nicole", "Paolo", "Hannah", "Victor", "Isabella", "Mateo", "Sofia", "Daniel", "Bianca", "Lucas", "Andrea", "Marco", "Julia", "Alyssa", "Christian", "Danielle", "Patrick", "Vanessa", "Kevin", "Stephanie", "Brandon" };
@@ -213,19 +219,23 @@ internal static class TenantBSeeder
         for (int i = existingCustCount; i < 210; i++)
         {
             int daysAgo = 3 + ((i * 7) % 172);
-            string fullName;
+            string firstName, lastName, fullName;
             int attempts = 0;
             do
             {
                 int fnIdx = (nameCursor + attempts) % firstNames.Length;
                 int lnIdx = ((nameCursor + attempts) * 5 + 1 + ((nameCursor + attempts) / firstNames.Length)) % lastNames.Length;
-                fullName = $"{firstNames[fnIdx]} {lastNames[lnIdx]}";
+                firstName = firstNames[fnIdx];
+                lastName = lastNames[lnIdx];
+                fullName = $"{firstName} {lastName}";
                 attempts++;
             }
             while (!usedCustomerNames.Add(fullName) && attempts < firstNames.Length * lastNames.Length);
             nameCursor += attempts;
             var c = new Customer
             {
+                FirstName = firstName,
+                LastName = lastName,
                 FullName = fullName,
                 ContactNumber = $"0917-{(200 + (i % 700)):D3}-{(1000 + ((i * 7) % 8999)):D4}",
                 Email = $"cust{i + 1}@tenantb.example.com",
@@ -774,12 +784,62 @@ internal static class TenantBSeeder
                     ValidFromUtc = now.AddDays(-20),
                     ValidToUtc = now.AddDays(60),
                     MaxUses = 100,
-                    TimesUsed = 3,
+                    TimesUsed = 0,
                     IsActive = true,
                     CreatedBy = "Marco Alvarez",
                     CreatedAtUtc = now.AddDays(-20)
                 });
             }
+        }
+        await db.SaveChangesAsync();
+
+        // Seed real PromotionRedemptions linked to completed JobOrders and reconcile TimesUsed
+        var seededPromosB = await db.PromotionCampaigns.ToListAsync();
+        var completedJobsB = await db.JobOrders.AsNoTracking()
+            .Where(j => j.CustomerId.HasValue && (j.Status == "Completed" || j.Status == "Released"))
+            .OrderByDescending(j => j.CreatedAt)
+            .Take(25)
+            .ToListAsync();
+        if (completedJobsB.Count > 0 && seededPromosB.Count > 0)
+        {
+            var existingPairs = (await db.PromotionRedemptions.AsNoTracking()
+                .Select(r => new { r.PromotionCampaignId, r.JobOrderId })
+                .ToListAsync())
+                .Select(x => (x.PromotionCampaignId, x.JobOrderId))
+                .ToHashSet();
+
+            int jobCursor = 0;
+            foreach (var promo in seededPromosB.Where(p => p.IsActive))
+            {
+                int currentRedemptions = await db.PromotionRedemptions.CountAsync(r => r.PromotionCampaignId == promo.PromotionCampaignId);
+                for (int k = currentRedemptions; k < 3 && jobCursor < completedJobsB.Count; k++)
+                {
+                    var j = completedJobsB[jobCursor++];
+                    if (existingPairs.Contains((promo.PromotionCampaignId, j.JobOrderId))) continue;
+                    decimal baseAmt = j.TotalEstimatedCost is > 0 ? j.TotalEstimatedCost.Value : 2500m;
+                    decimal disc = promo.DiscountType == "Percent"
+                        ? Math.Round(baseAmt * (promo.DiscountValue / 100m), 2)
+                        : Math.Min(baseAmt, promo.DiscountValue);
+                    db.PromotionRedemptions.Add(new PromotionRedemption
+                    {
+                        PromotionCampaignId = promo.PromotionCampaignId,
+                        JobOrderId = j.JobOrderId,
+                        CustomerId = j.CustomerId!.Value,
+                        DiscountAmount = disc,
+                        AppliedBy = k % 2 == 0 ? "Bianca Navarro" : "Marco Alvarez",
+                        AppliedAtUtc = j.CreatedAt.AddHours(2)
+                    });
+                    existingPairs.Add((promo.PromotionCampaignId, j.JobOrderId));
+                }
+            }
+            await db.SaveChangesAsync();
+
+            foreach (var promo in seededPromosB)
+            {
+                int exactCount = await db.PromotionRedemptions.CountAsync(r => r.PromotionCampaignId == promo.PromotionCampaignId);
+                if (promo.TimesUsed != exactCount) promo.TimesUsed = exactCount;
+            }
+            await db.SaveChangesAsync();
         }
 
         // 8. Top up Appointments to at least 200
@@ -962,5 +1022,26 @@ internal static class TenantBSeeder
         }
 
         await db.SaveChangesAsync();
+        await BackfillMissingBranchOriginAsync(db);
+    }
+
+    private static async Task BackfillMissingBranchOriginAsync(TenantCrmDbContext db)
+    {
+        if (db.IsLegacyPrototypeTenantA) return;
+        const string sql = @"
+            UPDATE Customers SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE Inquiries SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE Appointments SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE Estimates SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE Complaints SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE Feedbacks SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE Refunds SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE JobCancellationRequests SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE RetentionOutreaches SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE PromotionRedemptions SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE LoyaltyTransactions SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE InsuranceClaims SET BranchId = 1 WHERE BranchId IS NULL;
+            UPDATE AuditEntries SET BranchId = 1 WHERE BranchId IS NULL;";
+        await db.Database.ExecuteSqlRawAsync(sql);
     }
 }

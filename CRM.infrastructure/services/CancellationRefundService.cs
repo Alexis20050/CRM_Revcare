@@ -338,6 +338,7 @@ public static class CancellationRefundService
             var request = new JobCancellationRequest
             {
                 JobOrderId = jobOrderId,
+                BranchId = job.BranchId ?? 1,
                 RequestedAtUtc = DateTime.UtcNow,
                 RequestedBy = string.IsNullOrWhiteSpace(requestedBy) ? defaultActor : requestedBy,
                 ReasonCategory = reasonCategory,
@@ -629,6 +630,7 @@ public static class CancellationRefundService
             {
                 CancellationRequestId = cancellationRequestId,
                 JobOrderId = jobOrderId,
+                BranchId = job.BranchId ?? 1,
                 PaymentId = paymentId,
                 Amount = amount,
                 RefundMethod = refundMethod,

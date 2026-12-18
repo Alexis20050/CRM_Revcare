@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System.Security.Claims;
 using crm.domain.entities;
 using CRM.infrastructure.data;
@@ -14,24 +14,31 @@ public static class EstimateEndpoints
         var crm = app.MapGroup("/crm").RequireAuthorization("TenantOperations");
 
         // --- Estimates ---
-        crm.MapGet("/estimates", async (TenantCrmDbContext db) =>
+        crm.MapGet("/estimates", async (TenantCrmDbContext db, ClaimsPrincipal user) =>
         {
-            var estimates = await db.Estimates.AsNoTracking()
+            int? userBranchId = TenantPermissions.GetUserBranchId(user);
+            var query = db.Estimates.AsNoTracking()
                 .Include(e => e.Customer)
                 .Include(e => e.Vehicle)
                 .Include(e => e.Lines)
+                .AsQueryable();
+            if (!db.IsLegacyPrototypeTenantA && userBranchId.HasValue)
+                query = query.Where(e => e.BranchId == userBranchId.Value);
+
+            var estimates = await query
                 .OrderByDescending(e => e.EstimateId)
                 .Select(e => new
                 {
                     e.EstimateId,
                     e.EstimateNumber,
                     e.CustomerId,
-                    CustomerName = e.Customer != null ? e.Customer.FullName : "",
+                    CustomerName = e.Customer != null ? (e.Customer.FirstName + " " + e.Customer.LastName).Trim() : "",
                     CustomerContact = e.Customer != null ? e.Customer.ContactNumber : "",
                     e.VehicleId,
                     VehicleDisplay = e.Vehicle != null ? e.Vehicle.DisplayName : "",
                     e.Status,
                     e.TotalAmount,
+                    e.BranchId,
                     e.ApprovedAt,
                     e.Notes,
                     LineCount = e.Lines.Count,
@@ -42,7 +49,7 @@ public static class EstimateEndpoints
             return Results.Ok(estimates);
         });
 
-        crm.MapGet("/estimates/{id:int}", async (int id, TenantCrmDbContext db) =>
+        crm.MapGet("/estimates/{id:int}", async (int id, TenantCrmDbContext db, ClaimsPrincipal user) =>
         {
             var estimate = await db.Estimates.AsNoTracking()
                 .Include(e => e.Customer)
@@ -51,6 +58,9 @@ public static class EstimateEndpoints
                 .FirstOrDefaultAsync(e => e.EstimateId == id);
 
             if (estimate == null) return Results.NotFound();
+            int? userBranchId = TenantPermissions.GetUserBranchId(user);
+            if (!db.IsLegacyPrototypeTenantA && userBranchId.HasValue && estimate.BranchId.HasValue && estimate.BranchId.Value != userBranchId.Value)
+                return Results.NotFound();
 
             return Results.Ok(new
             {
@@ -63,6 +73,7 @@ public static class EstimateEndpoints
                 VehicleDisplay = estimate.Vehicle?.DisplayName ?? "",
                 estimate.Status,
                 estimate.TotalAmount,
+                estimate.BranchId,
                 estimate.ApprovedAt,
                 estimate.Notes,
                 estimate.CreatedAt,
@@ -94,6 +105,7 @@ public static class EstimateEndpoints
                 VehicleId = request.VehicleId > 0 ? request.VehicleId : null,
                 InquiryId = request.InquiryId > 0 ? request.InquiryId : null,
                 Notes = request.Notes?.Trim() ?? "",
+                BranchId = TenantPermissions.ResolveOriginBranchId(user, requestedBranchId: request.BranchId),
                 Status = "Draft",
                 CreatedAt = DateTime.UtcNow
             };
@@ -138,6 +150,7 @@ public static class EstimateEndpoints
                 estimate.EstimateId,
                 estimate.EstimateNumber,
                 estimate.CustomerId,
+                estimate.BranchId,
                 estimate.Status,
                 estimate.TotalAmount,
                 estimate.Notes,
@@ -264,6 +277,7 @@ public static class EstimateEndpoints
                     {
                         CustomerId = estimate.CustomerId,
                         VehicleId = estimate.VehicleId,
+                        BranchId = TenantPermissions.ResolveOriginBranchId(user, parentBranchId: estimate.BranchId),
                         VehicleDetails = estimate.Vehicle?.DisplayName ?? "",
                         ApprovedEstimateId = estimate.EstimateId,
                         EstimateId = estimate.EstimateNumber,

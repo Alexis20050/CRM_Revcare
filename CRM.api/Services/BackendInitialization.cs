@@ -141,19 +141,21 @@ public static class BackendInitialization
         // Seed Module Catalog
         var moduleCatalog = new List<ModuleDefinition>
         {
-            new() { ModuleId = "Customers", DisplayName = "Customer & Vehicle Hub", Description = "Unified customer profiles, vehicle asset registry, and contact directories.", IsImplemented = true, RequiredDependencies = "" },
-            new() { ModuleId = "Inquiries", DisplayName = "Leads & Inquiries", Description = "Omnichannel lead capture, inquiries intake, and job order conversion.", IsImplemented = true, RequiredDependencies = "" },
+            new() { ModuleId = "Customers", DisplayName = "Manage Customers & Vehicles", Description = "Unified customer profiles, vehicle asset registry, and contact directories.", IsImplemented = true, RequiredDependencies = "" },
+            new() { ModuleId = "Inquiries", DisplayName = "Manage Leads & Inquiries", Description = "Omnichannel lead capture, inquiries intake, and job order conversion.", IsImplemented = true, RequiredDependencies = "" },
+            new() { ModuleId = "Appointments", DisplayName = "Manage Appointments", Description = "Customer appointment scheduling, advisor bay slots, and check-in to job orders.", IsImplemented = true, RequiredDependencies = "Customers" },
             new() { ModuleId = "Complaints", DisplayName = "Complaints & Warranty", Description = "Customer grievance resolution, warranty tracking, and corrective actions.", IsImplemented = true, RequiredDependencies = "" },
-            new() { ModuleId = "Feedback", DisplayName = "Customer Feedback & CSAT", Description = "Customer satisfaction ratings, feedback, and automated complaint escalation.", IsImplemented = true, RequiredDependencies = "" },
-            new() { ModuleId = "JobOrders", DisplayName = "Job Orders & Estimation", Description = "Work order authoring, status lifecycle, cost estimates, and vehicle intake.", IsImplemented = true, RequiredDependencies = "Customers" },
-            new() { ModuleId = "JobTasks", DisplayName = "Workshop & Task Execution", Description = "Technician work assignments, task tracking, and QA inspection.", IsImplemented = true, RequiredDependencies = "JobOrders" },
-            new() { ModuleId = "Payments", DisplayName = "Billing & Financial Ledger", Description = "Payment processing, customer billing, deposit enforcement, and receipts.", IsImplemented = true, RequiredDependencies = "JobOrders" },
-            new() { ModuleId = "Services", DisplayName = "Service Catalog & Labor Rates", Description = "Shop service offerings, standard labor hours, and reference pricing.", IsImplemented = true, RequiredDependencies = "" },
-            new() { ModuleId = "BusinessIntelligence", DisplayName = "Business Intelligence & Analytics", Description = "Workshop & CRM KPIs, 6 significant clickable graphs, reports, and retention analytics.", IsImplemented = true, RequiredDependencies = "" },
+            new() { ModuleId = "Feedback", DisplayName = "Manage Follow-ups & Feedback", Description = "Customer satisfaction ratings, follow-ups, feedback, and automated complaint escalation.", IsImplemented = true, RequiredDependencies = "" },
+            new() { ModuleId = "JobOrders", DisplayName = "Manage Job Orders & Estimates", Description = "Work order authoring, status lifecycle, cost estimates, and vehicle intake.", IsImplemented = true, RequiredDependencies = "Customers" },
+            new() { ModuleId = "Terms", DisplayName = "Manage Terms & Conditions", Description = "Managed workshop terms, policy versions, and customer acceptance.", IsImplemented = true, RequiredDependencies = "JobOrders" },
+            new() { ModuleId = "JobTasks", DisplayName = "Workshop Operations & Tasks", Description = "Technician work assignments, task tracking, and service progress.", IsImplemented = true, RequiredDependencies = "JobOrders" },
+            new() { ModuleId = "Payments", DisplayName = "Payments, Balances & Insurance", Description = "Payment processing, customer billing, insurance claims, deposit enforcement, and receipts.", IsImplemented = true, RequiredDependencies = "JobOrders" },
+            new() { ModuleId = "Services", DisplayName = "Manage Services & Prices", Description = "Shop service offerings, standard labor hours, and reference pricing.", IsImplemented = true, RequiredDependencies = "" },
+            new() { ModuleId = "BusinessIntelligence", DisplayName = "View Reports & Analytics (BI)", Description = "Workshop & CRM KPIs, DataFrame statistical insights, trend forecasting, outlier alerts, 7 clickable graphs, and full system reports.", IsImplemented = true, RequiredDependencies = "" },
             new() { ModuleId = "Reports", DisplayName = "Analytical Reports & KPIs", Description = "Workshop KPI analytics, executive summaries, and reporting.", IsImplemented = true, RequiredDependencies = "" },
-            new() { ModuleId = "BusinessActions", DisplayName = "Documented Business Actions", Description = "Documented BI-based corrective and operational actions.", IsImplemented = true, RequiredDependencies = "" },
-            new() { ModuleId = "CustomerRetention", DisplayName = "Customer Retention", Description = "Customer retention metrics and repeat business tracking.", IsImplemented = true, RequiredDependencies = "" },
-            new() { ModuleId = "Branching", DisplayName = "Multi-Branch Operations", Description = "Multi-branch operational coordination (Coming Soon).", IsImplemented = false, RequiredDependencies = "" },
+            new() { ModuleId = "BusinessActions", DisplayName = "BI Action Plans", Description = "Documented BI-based corrective and operational actions.", IsImplemented = true, RequiredDependencies = "" },
+            new() { ModuleId = "CustomerRetention", DisplayName = "Manage Loyalty & Promotions", Description = "Customer retention metrics, loyalty outreach, and targeted promotions.", IsImplemented = true, RequiredDependencies = "" },
+            new() { ModuleId = "Branching", DisplayName = "Branch Management", Description = "Multi-branch operational coordination across branches.", IsImplemented = true, RequiredDependencies = "" },
             new() { ModuleId = "BranchSpecificAccess", DisplayName = "Branch-Specific Access", Description = "Branch user isolation and role enforcement.", IsImplemented = true, RequiredDependencies = "" },
             new() { ModuleId = "ConsolidatedAnalytics", DisplayName = "Consolidated Analytics", Description = "Consolidated multi-branch performance analytics.", IsImplemented = true, RequiredDependencies = "" }
         };
@@ -180,10 +182,9 @@ public static class BackendInitialization
         {
             new() { FeatureKey = "Btn.Customers.AddEdit", ModuleId = "Customers", DisplayName = "Create / Edit Customers & Vehicles", Description = "Allows adding or editing customer profiles and vehicle records." },
             new() { FeatureKey = "Btn.Inquiries.Convert", ModuleId = "Inquiries", DisplayName = "Convert Inquiries & Estimates", Description = "Allows converting inquiries and estimates into Job Orders." },
-            new() { FeatureKey = "Btn.Appointments.Manage", ModuleId = "Inquiries", DisplayName = "Schedule & Check-In Appointments", Description = "Allows scheduling appointments and checking in customers." },
             new() { FeatureKey = "Btn.JobOrders.Cancel", ModuleId = "JobOrders", DisplayName = "Request / Approve Job Cancellation", Description = "Allows requesting or reviewing job order cancellations." },
             new() { FeatureKey = "Btn.JobOrders.ArchiveRestore", ModuleId = "JobOrders", DisplayName = "Archive & Restore Job Orders", Description = "Allows archiving and restoring records." },
-            new() { FeatureKey = "Btn.Terms.EditPolicy", ModuleId = "JobOrders", DisplayName = "Manage Terms & Conditions", Description = "Allows updating active Terms & Conditions policy versions." },
+            new() { FeatureKey = "Btn.Terms.EditPolicy", ModuleId = "Terms", DisplayName = "Manage Terms & Conditions", Description = "Allows updating active Terms & Conditions policy versions." },
             new() { FeatureKey = "Btn.Payments.Record", ModuleId = "Payments", DisplayName = "Record Customer Payments", Description = "Allows recording cash/card/digital payments." },
             new() { FeatureKey = "Btn.Payments.VoidRefund", ModuleId = "Payments", DisplayName = "Void Payments & Issue Refunds", Description = "Allows voiding payments and issuing customer refunds." },
             new() { FeatureKey = "Btn.Insurance.Manage", ModuleId = "Payments", DisplayName = "Insurance Claims & Payouts", Description = "Allows filing insurance claims and recording insurer payouts." },
@@ -206,6 +207,14 @@ public static class BackendInitialization
                 existingFeat.Description = feat.Description;
             }
         }
+
+        // Remove deprecated Btn.Appointments.Manage toggle (appointments are part of the core transaction)
+        var staleApptEnts = await master.FeatureEntitlements
+            .Where(f => f.FeatureKey == "Btn.Appointments.Manage")
+            .ToListAsync();
+        if (staleApptEnts.Count > 0) master.FeatureEntitlements.RemoveRange(staleApptEnts);
+        var staleApptFeat = await master.Features.FindAsync("Btn.Appointments.Manage");
+        if (staleApptFeat != null) master.Features.Remove(staleApptFeat);
 
         // Seed Default Platform System Settings
         var defaultSettings = new (string Key, string Value, string Desc)[]
@@ -235,7 +244,7 @@ public static class BackendInitialization
         // Seed initial entitlements for Tenant A (Plan A operational modules only; BI & Branching are Plan B/C)
         var planAModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "Customers", "Inquiries", "Complaints", "Feedback", "JobOrders", "JobTasks", "Payments", "Services"
+            "Customers", "Inquiries", "Complaints", "Feedback", "JobOrders", "Terms", "JobTasks", "Payments", "Services"
         };
         var implementedModules = moduleCatalog
             .Where(m => m.IsImplemented && planAModules.Contains(m.ModuleId))
@@ -256,6 +265,21 @@ public static class BackendInitialization
                 });
             }
         }
+        foreach (var existingTenant in await master.Tenants.AsNoTracking().ToListAsync())
+        {
+            if (!await master.ModuleEntitlements.AnyAsync(e => e.TenantId == existingTenant.TenantId && e.ModuleId == "Appointments"))
+            {
+                master.ModuleEntitlements.Add(new TenantModuleEntitlement
+                {
+                    TenantId = existingTenant.TenantId,
+                    ModuleId = "Appointments",
+                    IsEnabled = true,
+                    Reason = "Core Manage Appointments module enabled",
+                    UpdatedBy = "System",
+                    UpdatedAtUtc = now
+                });
+            }
+        }
         await master.SaveChangesAsync();
 
         // Seed Subscription Plans: Plan A, Plan B, Plan C
@@ -266,10 +290,12 @@ public static class BackendInitialization
                 PlanId = "PlanA",
                 PlanName = "Plan A - Transactions & Data Collection",
                 Description = "Core workshop operations and lead intake data collection.",
-                IncludedModules = "Customers,Inquiries,Complaints,Feedback,JobOrders,JobTasks,Payments,Services",
+                IncludedModules = "Customers,Inquiries,Appointments,Complaints,Feedback,JobOrders,Terms,JobTasks,Payments,Services",
                 AllowsBI = false,
                 AllowsBranching = false,
                 MaxBranches = 1,
+                MonthlyPrice = 1999m,
+                AnnualPrice = 19990m,
                 IsActive = true,
                 CreatedAtUtc = now
             },
@@ -278,10 +304,12 @@ public static class BackendInitialization
                 PlanId = "PlanB",
                 PlanName = "Plan B - Professional BI & Analytics",
                 Description = "All Plan A functionality plus Business Intelligence, KPIs, analytical reports, BI actions, and customer retention.",
-                IncludedModules = "Customers,Inquiries,Complaints,Feedback,JobOrders,JobTasks,Payments,Services,BusinessIntelligence,Reports,BusinessActions,CustomerRetention",
+                IncludedModules = "Customers,Inquiries,Appointments,Complaints,Feedback,JobOrders,Terms,JobTasks,Payments,Services,BusinessIntelligence,Reports,BusinessActions,CustomerRetention",
                 AllowsBI = true,
                 AllowsBranching = false,
                 MaxBranches = 1,
+                MonthlyPrice = 3999m,
+                AnnualPrice = 39990m,
                 IsActive = true,
                 CreatedAtUtc = now
             },
@@ -290,10 +318,12 @@ public static class BackendInitialization
                 PlanId = "PlanC",
                 PlanName = "Plan C - Enterprise Multi-Branch & Analytics",
                 Description = "All Plan B functionality plus Branch management, branch-specific access, and consolidated analytics.",
-                IncludedModules = "Customers,Inquiries,Complaints,Feedback,JobOrders,JobTasks,Payments,Services,BusinessIntelligence,Reports,BusinessActions,CustomerRetention,Branching,BranchSpecificAccess,ConsolidatedAnalytics",
+                IncludedModules = "Customers,Inquiries,Appointments,Complaints,Feedback,JobOrders,Terms,JobTasks,Payments,Services,BusinessIntelligence,Reports,BusinessActions,CustomerRetention,Branching,BranchSpecificAccess,ConsolidatedAnalytics",
                 AllowsBI = true,
                 AllowsBranching = true,
                 MaxBranches = 999,
+                MonthlyPrice = 6999m,
+                AnnualPrice = 69990m,
                 IsActive = true,
                 CreatedAtUtc = now
             }
@@ -314,6 +344,8 @@ public static class BackendInitialization
                 existingPlan.AllowsBI = p.AllowsBI;
                 existingPlan.AllowsBranching = p.AllowsBranching;
                 existingPlan.MaxBranches = p.MaxBranches;
+                if (existingPlan.MonthlyPrice <= 0m) existingPlan.MonthlyPrice = p.MonthlyPrice;
+                if (existingPlan.AnnualPrice <= 0m) existingPlan.AnnualPrice = p.AnnualPrice;
             }
         }
         await master.SaveChangesAsync();
@@ -327,6 +359,8 @@ public static class BackendInitialization
                 TenantId = "tenant-a",
                 PlanId = "PlanA",
                 Status = "Active",
+                BillingCycle = "Monthly",
+                PriceAmount = 1999m,
                 StartDateUtc = now,
                 AutoRenew = true,
                 UpdatedBy = "SystemProvisioning",
@@ -341,6 +375,41 @@ public static class BackendInitialization
                 Reason = "Initial provisioned Plan A subscription",
                 OccurredAtUtc = now
             });
+            await master.SaveChangesAsync();
+        }
+
+        // Backfill PriceAmount on existing subscriptions and seed initial SubscriptionPayments if empty
+        var planPrices = await master.SubscriptionPlans.AsNoTracking().ToDictionaryAsync(p => p.PlanId, p => p.MonthlyPrice);
+        var activeSubs = await master.Subscriptions.ToListAsync();
+        bool subsUpdated = false;
+        foreach (var s in activeSubs)
+        {
+            if (s.PriceAmount <= 0m && planPrices.TryGetValue(s.PlanId, out decimal price))
+            {
+                s.PriceAmount = price;
+                subsUpdated = true;
+            }
+        }
+        if (subsUpdated) await master.SaveChangesAsync();
+
+        if (!await master.SubscriptionPayments.AnyAsync())
+        {
+            foreach (var s in activeSubs.Where(x => x.Status == "Active"))
+            {
+                decimal amt = s.PriceAmount > 0m ? s.PriceAmount : (planPrices.TryGetValue(s.PlanId, out var p) ? p : 1999m);
+                master.SubscriptionPayments.Add(new SubscriptionPayment
+                {
+                    TenantId = s.TenantId,
+                    PlanId = s.PlanId,
+                    BillingCycle = s.BillingCycle,
+                    AmountPaid = amt,
+                    PaymentMethod = "Bank Transfer",
+                    ReferenceNo = $"SUB-{s.TenantId.ToUpperInvariant()}-001",
+                    PaidAtUtc = s.StartDateUtc,
+                    RecordedBy = "SystemProvisioning",
+                    Notes = $"Initial {s.PlanId} subscription billing"
+                });
+            }
             await master.SaveChangesAsync();
         }
 
@@ -406,6 +475,26 @@ public static class BackendInitialization
         }
 
         await tenant.SaveChangesAsync();
+
+        var otherReadyTenants = await master.Tenants.AsNoTracking()
+            .Where(t => t.IsActive && t.Status == "Ready" && t.TenantId != "tenant-a")
+            .ToListAsync();
+        foreach (var rt in otherReadyTenants)
+        {
+            string? conn = configuration.GetConnectionString(rt.ConnectionKey);
+            if (string.IsNullOrWhiteSpace(conn)) continue;
+            try
+            {
+                var opts = new DbContextOptionsBuilder<TenantCrmDbContext>()
+                    .UseSqlServer(conn, sql => sql.EnableRetryOnFailure(3))
+                    .Options;
+                await using var tdb = new TenantCrmDbContext(opts);
+                if (await tdb.Database.CanConnectAsync())
+                    await tdb.Database.MigrateAsync();
+            }
+            catch { }
+        }
+
         Console.WriteLine("Master, Tenant A, and module entitlements initialized. Existing passwords and business records were preserved.");
     }
 
@@ -555,9 +644,12 @@ public static class BackendInitialization
             ("Jerome Bautista", "AutomotiveMechanic"),
             ("Miguel Torres", "DetailingTechnician")
         };
+        var existingDirStaffNames = (await tenant.Staff.AsNoTracking().ToListAsync())
+            .Select(s => s.DisplayName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var (dirName, dirRole) in directoryStaffToSeed)
         {
-            if (!await tenant.Staff.AnyAsync(s => s.DisplayName == dirName))
+            if (!existingDirStaffNames.Contains(dirName))
             {
                 tenant.Staff.Add(new TenantStaff
                 {
@@ -785,6 +877,41 @@ public static class BackendInitialization
                 CreatedAtUtc = now,
                 UpdatedAtUtc = now
             });
+            await master.SaveChangesAsync();
+        }
+
+        // Backfill PriceAmount on existing subscriptions and seed initial SubscriptionPayments if empty
+        var planPrices = await master.SubscriptionPlans.AsNoTracking().ToDictionaryAsync(p => p.PlanId, p => p.MonthlyPrice);
+        var activeSubs = await master.Subscriptions.ToListAsync();
+        bool subsUpdated = false;
+        foreach (var s in activeSubs)
+        {
+            if (s.PriceAmount <= 0m && planPrices.TryGetValue(s.PlanId, out decimal price))
+            {
+                s.PriceAmount = price;
+                subsUpdated = true;
+            }
+        }
+        if (subsUpdated) await master.SaveChangesAsync();
+
+        if (!await master.SubscriptionPayments.AnyAsync())
+        {
+            foreach (var s in activeSubs.Where(x => x.Status == "Active"))
+            {
+                decimal amt = s.PriceAmount > 0m ? s.PriceAmount : (planPrices.TryGetValue(s.PlanId, out var p) ? p : 1999m);
+                master.SubscriptionPayments.Add(new SubscriptionPayment
+                {
+                    TenantId = s.TenantId,
+                    PlanId = s.PlanId,
+                    BillingCycle = s.BillingCycle,
+                    AmountPaid = amt,
+                    PaymentMethod = "Bank Transfer",
+                    ReferenceNo = $"SUB-{s.TenantId.ToUpperInvariant()}-001",
+                    PaidAtUtc = s.StartDateUtc,
+                    RecordedBy = "SystemProvisioning",
+                    Notes = $"Initial {s.PlanId} subscription billing"
+                });
+            }
             await master.SaveChangesAsync();
         }
 

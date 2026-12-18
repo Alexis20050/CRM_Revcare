@@ -159,6 +159,7 @@ public static class WorkshopReadinessService
         var entries = tc.AuditEntries.AsNoTracking()
             .Where(a => a.EntityType == "JobOrder" && a.Action == "TermsAcceptance")
             .OrderByDescending(a => a.OccurredAtUtc)
+            .Select(a => new { a.Changes, a.Actor, a.OccurredAtUtc })
             .ToList();
 
         var results = new List<TermsAcceptanceEvidence>();
@@ -640,7 +641,13 @@ public static class WorkshopReadinessService
             .Sum(r => (decimal?)r.Amount) ?? 0m;
 
         decimal netPaid = Math.Max(0m, totalPaid - totalRefunded);
-        decimal cost = job.TotalEstimatedCost ?? 0m;
+        decimal rawCost = job.TotalEstimatedCost ?? 0m;
+        decimal promoDiscount = db is TenantCrmDbContext tdb && !tdb.IsLegacyPrototypeTenantA
+            ? db.Set<PromotionRedemption>().AsNoTracking()
+                .Where(r => r.JobOrderId == job.JobOrderId)
+                .Sum(r => (decimal?)r.DiscountAmount) ?? 0m
+            : 0m;
+        decimal cost = Math.Max(0m, rawCost - promoDiscount);
         decimal requiredDeposit = cost > 0m
             ? decimal.Round(cost * 0.5m, 2, MidpointRounding.AwayFromZero)
             : 0m;

@@ -43,19 +43,27 @@ public static class InsuranceEndpoints
             if (request.CustomerDeductible.HasValue && request.CustomerDeductible.Value < 0m)
                 return Results.BadRequest(new { error = "Customer deductible cannot be negative." });
 
-            var job = await db.JobOrders.Include(j => j.Vehicle).FirstOrDefaultAsync(j => j.JobOrderId == request.JobOrderId);
+            var jobQuery = db.JobOrders.AsQueryable();
+            if (!db.IsLegacyPrototypeTenantA)
+                jobQuery = jobQuery.Include(j => j.Vehicle);
+            var job = await jobQuery.FirstOrDefaultAsync(j => j.JobOrderId == request.JobOrderId);
             if (job == null) return Results.NotFound(new { error = $"Job Order #{request.JobOrderId} not found." });
 
             int? userBranchId = TenantPermissions.GetUserBranchId(user);
             if (!db.IsLegacyPrototypeTenantA && userBranchId.HasValue && job.BranchId.HasValue && job.BranchId.Value != userBranchId.Value)
                 return Results.Forbid();
 
-            if (string.Equals(job.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
-                return Results.Conflict(new { error = $"Cannot file an insurance claim for cancelled Job Order {RecordReference.JobOrder(job.JobOrderId)}." });
+            if (string.Equals(job.Status, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(job.Status, "Released", StringComparison.OrdinalIgnoreCase))
+                return Results.Conflict(new { error = $"Cannot file an insurance claim for {job.Status.ToLowerInvariant()} Job Order {RecordReference.JobOrder(job.JobOrderId)}." });
 
             decimal requestedCov = request.RequestedCoverage ?? job.TotalEstimatedCost ?? 0m;
             if (requestedCov <= 0m)
                 return Results.BadRequest(new { error = "Requested coverage amount must be greater than zero." });
+            if (job.TotalEstimatedCost.HasValue && job.TotalEstimatedCost.Value > 0m && requestedCov > job.TotalEstimatedCost.Value)
+                return Results.BadRequest(new { error = $"Requested coverage (₱{requestedCov:N2}) cannot exceed the Job Order estimate (₱{job.TotalEstimatedCost.Value:N2})." });
+            if ((request.CustomerDeductible ?? 0m) > requestedCov)
+                return Results.BadRequest(new { error = "Customer deductible cannot exceed requested coverage." });
 
             var existingEntries = await db.AuditEntries.AsNoTracking()
                 .Where(a => a.EntityType == "InsuranceClaim")
@@ -90,6 +98,7 @@ public static class InsuranceEndpoints
             {
                 OccurredAtUtc = DateTime.UtcNow,
                 Actor = actorName,
+                BranchId = TenantPermissions.ResolveOriginBranchId(user, parentBranchId: job.BranchId),
                 EntityType = "InsuranceClaim",
                 Action = "Created",
                 Changes = JsonSerializer.Serialize(claim)
@@ -360,8 +369,10 @@ public static class InsuranceEndpoints
             return [];
 
         var jobIds = claims.Select(c => c.JobOrderId).Distinct().ToList();
-        var jobs = await db.JobOrders.AsNoTracking()
-            .Include(j => j.Vehicle)
+        var jobsQuery = db.JobOrders.AsNoTracking();
+        if (!db.IsLegacyPrototypeTenantA)
+            jobsQuery = jobsQuery.Include(j => j.Vehicle);
+        var jobs = await jobsQuery
             .Where(j => jobIds.Contains(j.JobOrderId))
             .ToDictionaryAsync(j => j.JobOrderId);
 

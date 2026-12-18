@@ -19,9 +19,18 @@ public static class TaskReviewEndpoints
             if (task == null) return Results.NotFound();
             if (TenantPermissions.Technician(user))
             {
-                string userId = user.FindFirstValue(ClaimTypes.NameIdentifier)!;
+                string userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+                var dirIdsSameRole = await WorkshopEndpointHelpers.GetSharedDirectoryIdsForCallerAsync(db, user);
+
                 var job = await db.JobOrders.AsNoTracking().FirstOrDefaultAsync(j => j.JobOrderId == task.JobOrderId);
-                if (job == null || job.AssignedMechanicUserId != userId) return Results.NotFound();
+                if (job == null) return Results.NotFound();
+
+                bool isJobLead = !string.IsNullOrWhiteSpace(job.AssignedMechanicUserId)
+                    && (string.Equals(job.AssignedMechanicUserId, userId, StringComparison.OrdinalIgnoreCase)
+                        || dirIdsSameRole.Contains(job.AssignedMechanicUserId));
+                bool isTaskAssigned = await db.TaskAssignments.AsNoTracking().AnyAsync(ta =>
+                    ta.JobTaskId == id && (ta.UserId == userId || dirIdsSameRole.Contains(ta.UserId)));
+                if (!isJobLead && !isTaskAssigned) return Results.NotFound();
             }
             return Results.Ok(await db.TaskReviews.AsNoTracking().Where(r => r.JobTaskId == id).OrderByDescending(r => r.Id).ToListAsync());
         });

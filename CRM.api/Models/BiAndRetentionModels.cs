@@ -18,6 +18,12 @@ public sealed record UpdateBusinessActionStatusRequest(
     byte[]? RowVersion = null
 );
 
+public sealed record ReviewBusinessActionRequest(
+    bool Approve,
+    string? Notes = null,
+    byte[]? RowVersion = null
+);
+
 public sealed record CreateRetentionOutreachRequest(
     int CustomerId,
     string Segment,
@@ -29,7 +35,8 @@ public sealed record CreateRetentionOutreachRequest(
     int? LinkedBusinessActionId = null,
     string? ResponsibleStaff = null,
     string? Problem = null,
-    string? Solution = null
+    string? Solution = null,
+    int? BranchId = null
 );
 
 public sealed record UpdateRetentionOutreachRequest(
@@ -47,5 +54,32 @@ public sealed record CreatePromotionRequest(
     DateTime? ValidFromUtc = null,
     DateTime? ValidToUtc = null,
     int? MaxUses = null,
-    int? LinkedBusinessActionId = null
+    int? LinkedBusinessActionId = null,
+    int? BranchId = null
+);
+
+public sealed record RejectPromotionRequest(string Reason);
+
+public sealed record LoyaltyAdjustRequest(
+    int CustomerId,
+    int PointsDelta,
+    string Reason
+);
+
+public sealed record LoyaltyRedeemRequest(
+    int CustomerId,
+    int PointsToRedeem,
+    int? JobOrderId = null,
+    string? Reason = null
+);
+
+public sealed record ApplyPromotionRequest(
+    string Code,
+    int JobOrderId
+);
+
+public sealed record BranchEmployeeAssignmentRequest(
+    string UserId,
+    string Action = "Assign",
+    int? TargetBranchId = null
 );

@@ -188,12 +188,12 @@ class BackendSmoke
             var modules = await client.GetFromJsonAsync<JsonElement>("/master/modules");
             Check(modules.EnumerateArray().Any(m => m.GetProperty("moduleId").GetString() == "BusinessIntelligence" && m.GetProperty("isImplemented").GetBoolean()),
                 "BI module is cataloged and marked as implemented");
-            Check(modules.EnumerateArray().Any(m => m.GetProperty("moduleId").GetString() == "Branching" && !m.GetProperty("isImplemented").GetBoolean()),
-                "Branching module is cataloged as unimplemented");
+            Check(modules.EnumerateArray().Any(m => m.GetProperty("moduleId").GetString() == "Branching" && m.GetProperty("isImplemented").GetBoolean()),
+                "Branching module is cataloged and marked as implemented");
 
-            // Cannot enable unimplemented module
+            // Plan A rejects enabling Branching module
             await Status(await client.PutAsJsonAsync("/master/tenants/tenant-a/modules/Branching",
-                new { isEnabled = true, reason = "Test enabling Branching" }), HttpStatusCode.BadRequest, "Enabling unimplemented Branching module rejected");
+                new { isEnabled = true, reason = "Test enabling Branching" }), HttpStatusCode.BadRequest, "Enabling Branching module on Plan A rejected");
 
             // Module disabling with reason
             var disableComplaints = await client.PutAsJsonAsync("/master/tenants/tenant-a/modules/Complaints",
@@ -226,6 +226,14 @@ class BackendSmoke
             await Status(await client.GetAsync("/master/tenants"), HttpStatusCode.Forbidden, "Tenant token cannot access master administration");
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", masterToken);
             await Status(await client.GetAsync("/master/tenants"), HttpStatusCode.OK, "Super Admin can list tenant metadata");
+            var priceUpdateRes = await client.PutAsJsonAsync("/master/plans/PlanB/pricing",
+                new UpdatePlanPricingRequest(4499m, 44990m, false, "Annual pricing adjustment test"));
+            Check(priceUpdateRes.StatusCode == HttpStatusCode.OK, "Super Admin can update subscription plan pricing");
+            var subOvAfter = await Read<JsonElement>(await client.GetAsync("/master/subscriptions/overview"));
+            Check(subOvAfter.GetProperty("planBreakdown").EnumerateArray().Any(p => p.GetProperty("planId").GetString() == "PlanB" && p.GetProperty("monthlyPrice").GetDecimal() == 4499m),
+                "Subscriptions overview reflects updated PlanB monthly price");
+            await client.PutAsJsonAsync("/master/plans/PlanB/pricing",
+                new UpdatePlanPricingRequest(3999m, 39990m, false, "Restore baseline PlanB pricing"));
             await Status(await client.GetAsync("/crm/customers"), HttpStatusCode.Forbidden, "Super Admin has no implicit customer-data access");
             await Status(await client.GetAsync("/crm/job-orders"), HttpStatusCode.Forbidden, "Super Admin cannot access tenant job orders");
             await Status(await client.GetAsync("/crm/payments"), HttpStatusCode.Forbidden, "Super Admin cannot access tenant payments");
@@ -458,6 +466,20 @@ class BackendSmoke
                 // Create customer in Tenant C
                 var custNorth = await Read<Customer>(await client.PostAsJsonAsync("/crm/customers",
                     new { fullName = "Customer North", contactNumber = "09180000002" }));
+                Check(custNorth.BranchId == northBranchId, "Branch origin: Customer stores NORTH staff BranchId");
+
+                var inqNorth = await Read<Inquiry>(await client.PostAsJsonAsync("/crm/inquiries", new Inquiry
+                {
+                    CustomerId = custNorth.CustomerId,
+                    InquiryPlatform = "Walk-in",
+                    MessageDetails = "North branch brake inquiry",
+                    BranchId = 999
+                }));
+                Check(inqNorth.BranchId == northBranchId, "Branch origin: Inquiry enforces NORTH staff BranchId");
+
+                var estNorth = await Read<JsonElement>(await client.PostAsJsonAsync("/crm/estimates", new EstimateCreate(
+                    custNorth.CustomerId, null, "North branch estimate", [new(null, "Brake Inspection", 1m, 800m)], BranchId: 999)));
+                Check(estNorth.GetProperty("branchId").GetInt32() == northBranchId, "Branch origin: Estimate enforces NORTH staff BranchId");
 
                 // Create JobOrder as bm_north (attempt to forge BranchId=999)
                 var createNorthJob = new JobOrderWrite(custNorth.CustomerId, "Honda Civic / NNN-111", 2000, DateTime.Now, "In Queue", "North test",
@@ -470,8 +492,28 @@ class BackendSmoke
                     new PaymentWrite(northJob.JobOrderId, 1000, "Deposit", "Cash", false, Guid.NewGuid())));
                 Check(payNorth.BranchId == northBranchId, "Payment inherits assigned branch ID");
 
+                var fbNorth = await Read<Feedback>(await client.PostAsJsonAsync("/crm/feedbacks", new Feedback
+                {
+                    JobOrderId = northJob.JobOrderId,
+                    RatingScore = 5,
+                    PositiveRemarks = "Great North branch service",
+                    BranchId = 999
+                }));
+                Check(fbNorth.BranchId == northBranchId, "Branch origin: Feedback records NORTH job BranchId");
+
+                var compNorth = await Read<Complaint>(await client.PostAsJsonAsync("/crm/complaints", new Complaint
+                {
+                    CustomerId = custNorth.CustomerId,
+                    JobOrderId = northJob.JobOrderId,
+                    ComplaintType = "Service Delay",
+                    Description = "North test complaint",
+                    BranchId = 999
+                }));
+                Check(compNorth.BranchId == northBranchId, "Branch origin: Complaint records NORTH branch BranchId");
+
                 // BranchManager permission boundaries:
                 await Status(await client.DeleteAsync($"/crm/job-orders/{northJob.JobOrderId}"), HttpStatusCode.Forbidden, "BranchManager cannot delete job orders");
+
                 await Status(await client.PostAsJsonAsync($"/crm/payments/{payNorth.PaymentId}/void", new VoidPayment("Denied", payNorth.RowVersion)),
                     HttpStatusCode.Forbidden, "BranchManager cannot void payments");
                 await Status(await client.GetAsync("/crm/staff"), HttpStatusCode.Forbidden, "BranchManager cannot manage staff");
@@ -487,6 +529,18 @@ class BackendSmoke
 
                 var southJobs = await client.GetFromJsonAsync<List<JobOrder>>("/crm/job-orders");
                 Check(southJobs!.All(j => j.JobOrderId != northJob.JobOrderId), "bm_south cannot list jobs from NORTH branch");
+                var southCustomers = await client.GetFromJsonAsync<List<Customer>>("/crm/customers");
+                Check(southCustomers!.All(c => c.CustomerId != custNorth.CustomerId), "bm_south cannot list customers from NORTH branch");
+                var southInquiries = await client.GetFromJsonAsync<List<Inquiry>>("/crm/inquiries");
+                Check(southInquiries!.All(i => i.InquiryId != inqNorth.InquiryId), "bm_south cannot list inquiries from NORTH branch");
+                var southEstimates = await Read<JsonElement>(await client.GetAsync("/crm/estimates"));
+                int northEstId = estNorth.GetProperty("estimateId").GetInt32();
+                Check(southEstimates.EnumerateArray().All(e => e.GetProperty("estimateId").GetInt32() != northEstId), "bm_south cannot list estimates from NORTH branch");
+                await Status(await client.GetAsync($"/crm/estimates/{northEstId}"), HttpStatusCode.NotFound, "bm_south cannot get NORTH estimate");
+                var southFeedbacks = await client.GetFromJsonAsync<List<Feedback>>("/crm/feedbacks");
+                Check(southFeedbacks!.All(f => f.FeedbackId != fbNorth.FeedbackId), "bm_south cannot list feedbacks from NORTH branch");
+                var southComplaints = await client.GetFromJsonAsync<List<Complaint>>("/crm/complaints");
+                Check(southComplaints!.All(c => c.ComplaintId != compNorth.ComplaintId), "bm_south cannot list complaints from NORTH branch");
 
                 await Status(await client.GetAsync($"/crm/job-orders/{northJob.JobOrderId}"), HttpStatusCode.NotFound, "bm_south cannot get North job");
                 await Status(await client.PutAsJsonAsync($"/crm/job-orders/{northJob.JobOrderId}", createNorthJob with { RowVersion = northJob.RowVersion }),
@@ -503,6 +557,13 @@ class BackendSmoke
 
                 var meSa = await Read<JsonElement>(await client.GetAsync("/auth/me"));
                 Check(meSa.GetProperty("role").GetString() == "ServiceAdvisor", "sa_north base role is ServiceAdvisor");
+
+                var promoNorthRes = await client.PostAsJsonAsync("/crm/retentions/promotions", new CreatePromotionRequest(
+                    "NORTH-ORIG-10", "North Origin Promo", "Percent", 10m, "All", "Branch origin test"));
+                Check(promoNorthRes.StatusCode == HttpStatusCode.Created, "Branch origin: ServiceAdvisor can propose branch-scoped promotion");
+                var promoNorth = await Read<JsonElement>(promoNorthRes);
+                Check(promoNorth.GetProperty("branchId").GetInt32() == northBranchId && !promoNorth.GetProperty("isActive").GetBoolean(),
+                    "Branch origin: Staff-proposed promo records NORTH BranchId and starts pending approval");
 
                 await Status(await client.PostAsJsonAsync($"/crm/payments/{payNorth.PaymentId}/void", new VoidPayment("Denied", payNorth.RowVersion)),
                     HttpStatusCode.Forbidden, "Service Advisor cannot void payments");
@@ -532,6 +593,10 @@ class BackendSmoke
 
                 // 5. Verify consolidated owner can target a branch on JobOrder creation and filter BI dashboard by branchId
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerCToken);
+                var promoOwner = await Read<JsonElement>(await client.PostAsJsonAsync("/crm/retentions/promotions", new CreatePromotionRequest(
+                    "OWNER-ALL-15", "Tenant-Wide Promo", "Percent", 15m, "All", "Tenant-wide owner promo")));
+                Check(promoOwner.GetProperty("branchId").ValueKind == JsonValueKind.Null && promoOwner.GetProperty("isActive").GetBoolean(),
+                    "Branch origin: Owner tenant-wide promo leaves BranchId null and is immediately active");
                 var southJob = await Read<JobOrder>(await client.PostAsJsonAsync("/crm/job-orders",
                     new JobOrderWrite(northJob.CustomerId!.Value, "2026 South Unit", 3000m, default, "In Queue", "South branch intake", ["Oil and filter change"], [], BranchId: southBranch.BranchId)));
                 Check(southJob.BranchId == southBranch.BranchId, "Plan C owner can create a Job Order targeting a specific branch");
@@ -1624,7 +1689,7 @@ class BackendSmoke
                 cutoverMaster.Payments.Add(new Payment { JobOrderId = j8298.JobOrderId, AmountPaid = 10150m, PaymentType = "Downpayment", PaymentPurpose = "Deposit", PaymentMethod = "Cash" });
                 await cutoverMaster.SaveChangesAsync();
 
-                await using var cutoverTenant = new TenantCrmDbContext(new DbContextOptionsBuilder<TenantCrmDbContext>().UseSqlServer(cutoverConn).Options);
+                await using var cutoverTenant = new TenantCrmDbContext(new DbContextOptionsBuilder<TenantCrmDbContext>().UseSqlServer(cutoverConn).UseLegacyCatalogTables().Options);
                 cutoverTenant.StaffValidator = _ => (false, false, "");
                 var loadedJob = await cutoverTenant.JobOrders.Include(j => j.Payments).Include(j => j.Tasks).FirstAsync(j => j.JobOrderId == j8298.JobOrderId);
 

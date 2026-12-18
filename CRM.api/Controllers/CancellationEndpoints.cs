@@ -22,7 +22,7 @@ public static class CancellationEndpoints
             var eligibility = CancellationRefundService.EvaluateEligibility(db, job);
             var activeTerms = await EstimateEndpoints.GetActiveTermsAsync(db);
             var customerName = job.CustomerId.HasValue
-                ? await db.Customers.AsNoTracking().Where(c => c.CustomerId == job.CustomerId.Value).Select(c => c.FullName).FirstOrDefaultAsync()
+                ? (await db.Customers.AsNoTracking().Where(c => c.CustomerId == job.CustomerId.Value).FirstOrDefaultAsync())?.FullName
                 : null;
 
             var matchedTerms = WorkshopReadinessService.GetTermsAcceptancesForJob(db, id).FirstOrDefault();
